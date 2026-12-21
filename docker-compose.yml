@@ -1,0 +1,11 @@
+services:
+  game-server:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "2567:2567"
+    environment:
+      PORT: 2567
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MAX_ROOMS: ${MAX_ROOMS:-100}

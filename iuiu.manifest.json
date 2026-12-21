@@ -1,0 +1,26 @@
+{
+  "$schema": "https://11i.xyz/schemas/iuiu-manifest.v1.json",
+  "name": "灰盒战场",
+  "shortName": "灰盒战场",
+  "tagline": "在轨道空间站与队友并肩作战，率先拿下五个回合。",
+  "description": "四位英雄，一座空间站。利用折跃绕后、举盾推进、布置陷阱或用钩索拉开阵线。在线 2v2 可自动匹配，也可输入房间码与好友组队。单人练习可与三名 AI 对战。每回合 90 秒，回合间可更换英雄。推荐电脑横屏游玩。",
+  "controls": "快速开始会自动匹配，满 4 人开战。等待 30 秒后可选择用 AI 补齐空位并立即开战。本地练习可选择难度。WASD 移动，鼠标瞄准，左键开火，E 核心技能，Shift 战术技能，Q 终极技能。",
+  "genre": "arcade",
+  "tags": ["arcade", "multiplayer", "2v2", "shooter", "sci-fi"],
+  "orientation": "landscape",
+  "ageRating": "teen",
+  "themeColor": "#182c42",
+  "splashBgColor": "#0c1726",
+  "assets": {
+    "icon": "./apps/client/public/arena.png",
+    "cover": "./apps/client/cover.jpg"
+  },
+  "build": {
+    "dir": "./dist/client",
+    "entryFile": "index.html",
+    "detectedEngine": "phaser",
+    "uiMode": "overlay",
+    "autoInjectSdk": true
+  },
+  "distribute": { "channels": "all_enabled", "runPreflight": true, "autoDistribute": true }
+}

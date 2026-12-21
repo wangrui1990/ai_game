@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>灰盒战场 · 2v2 英雄射击</title>
+    <link rel="icon" href="./arena.png" />
+    <link rel="manifest" href="https://11i.xyz/api/pwa/proj_6e8561ba9b10bffd/manifest.webmanifest" />
+  </head>
+  <body>
+    <main id="app">
+      <section id="lobby" class="panel">
+        <header class="lobby-header">
+          <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M20 3L37 32H3zM20 12L8 32M20 12l12 20M13 24h14"/></svg></span><span>灰盒战场<small>GREYBOX ARENA</small></span></div>
+          <nav class="lobby-nav" aria-label="当前模式"><span class="nav-active">开始游戏</span><span>2v2 英雄对决</span></nav>
+          <div class="session-tag"><i></i>作战准备</div>
+        </header>
+        <div class="lobby-body">
+          <section class="hero-showcase" aria-label="所选英雄展示">
+            <div class="showcase-heading"><span class="section-kicker">MEET YOUR NEXT MAIN</span><h1>选择你的<br><span>制胜风格。</span></h1><p>四位英雄，无数种破局方式。</p></div>
+            <span class="showcase-watermark" aria-hidden="true">FALCON</span>
+            <div id="hero-artwork" class="hero-artwork" aria-hidden="true"></div>
+            <div class="hero-orbit" aria-hidden="true"></div>
+            <span id="showcase-number" class="showcase-number" aria-hidden="true">01</span>
+            <div class="showcase-identity"><span id="showcase-role" class="hero-class">机动突击</span><h2 id="showcase-name">游隼<small>FALCON</small></h2><p id="showcase-tagline">切入侧翼，掌握战局。</p></div>
+            <div id="hero-stats" class="hero-stats"></div>
+            <div class="showcase-footer"><span><i></i>团队配合，创造关键一击</span><span>01 / ARENA</span></div>
+          </section>
+          <section class="deploy-panel" aria-label="对战设置">
+        <div class="deploy-heading"><div><span class="section-kicker">READY TO PLAY</span><h2>准备出战</h2></div><span class="mode-badge">2 <b>VS</b> 2</span></div>
+        <p class="intro">选择英雄，与队友率先赢下五个回合。</p>
+        <div class="section-caption"><span>01 <b>选择英雄</b></span><span>4 位可用</span></div>
+        <div class="hero-grid" role="group" aria-label="选择作战角色">
+          <button class="hero-option selected" type="button" data-hero="assault" aria-pressed="true">
+            <span class="hero-card-top"><span class="hero-sprite" data-sprite="assault"></span><span class="hero-index">01</span><span class="hero-selected-mark">✓</span></span>
+            <span class="hero-name">游隼</span><span class="hero-role">机动 · 侧翼切入</span><span class="hero-weapon">脉冲短枪</span>
+          </button>
+          <button class="hero-option" type="button" data-hero="tank" aria-pressed="false">
+            <span class="hero-card-top"><span class="hero-sprite" data-sprite="tank"></span><span class="hero-index">02</span><span class="hero-selected-mark">✓</span></span>
+            <span class="hero-name">铁壁</span><span class="hero-role">前线 · 保护推进</span><span class="hero-weapon">破阵霰弹</span>
+          </button>
+          <button class="hero-option" type="button" data-hero="disruptor" aria-pressed="false">
+            <span class="hero-card-top"><span class="hero-sprite" data-sprite="disruptor"></span><span class="hero-index">03</span><span class="hero-selected-mark">✓</span></span>
+            <span class="hero-name">织网</span><span class="hero-role">陷阱 · 控制路线</span><span class="hero-weapon">信标步枪</span>
+          </button>
+          <button class="hero-option" type="button" data-hero="anchor" aria-pressed="false">
+            <span class="hero-card-top"><span class="hero-sprite" data-sprite="anchor"></span><span class="hero-index">04</span><span class="hero-selected-mark">✓</span></span>
+            <span class="hero-name">锚爪</span><span class="hero-role">开团 · 破坏站位</span><span class="hero-weapon">铆钉发射器</span>
+          </button>
+        </div>
+        <div id="hero-loadout" class="hero-loadout"></div>
+        <p id="hero-description" class="hero-description">E 两次短距折跃；Shift 留下信标，再按返回（不穿墙、不回血）；Q 投掷黏附爆弹，延时爆炸。</p>
+        <select id="hero-select" class="visually-hidden" aria-label="当前作战角色" tabindex="-1"><option value="assault">游隼</option><option value="tank">铁壁</option><option value="disruptor">织网</option><option value="anchor">锚爪</option></select>
+        <div class="section-caption"><span>02 <b>对战设置</b></span><span>本地 / 在线</span></div>
+        <div class="field-row">
+          <label>玩家呼号<input id="player-name" maxlength="14" value="玩家" autocomplete="off" /></label>
+          <label>房间代码 <small>选填</small><input id="room-id" maxlength="12" placeholder="留空自动匹配" autocomplete="off" /></label>
+        </div>
+        <div class="actions">
+          <button id="play-online" type="button"><span>快速开始</span><span aria-hidden="true">↗</span></button>
+          <button id="play-local" type="button" class="secondary" aria-haspopup="dialog" aria-controls="practice-dialog"><span>本地练习</span><span aria-hidden="true">›</span></button>
+        </div>
+        <p id="connection-status" class="status" role="status">满 4 人自动开战。匹配 30 秒后可选 AI 补位。输入房间码可加入指定房间。</p>
+          </section>
+        </div>
+        <footer class="lobby-footer"><span>战术由你决定，胜利由团队创造。</span><div><span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd><kbd>Shift</kbd><kbd>Q</kbd> 技能</span></div></footer>
+      </section>
+      <dialog id="practice-dialog" aria-labelledby="practice-title" aria-describedby="practice-hint">
+        <span class="section-kicker">LOCAL PRACTICE</span>
+        <h2 id="practice-title">选择练习难度</h2>
+        <button type="button" id="close-practice" aria-label="返回首页">×</button>
+        <p id="practice-hint">点击难度立即开始，仅影响敌方 AI。</p>
+        <div class="difficulty-options">
+          <button class="difficulty-option" type="button" data-difficulty="easy">
+            <span class="difficulty-meter" aria-hidden="true"><i></i></span>
+            <span><strong>简单</strong><small>敌人反应较慢，适合熟悉操作和技能。</small></span>
+          </button>
+          <button class="difficulty-option" type="button" data-difficulty="normal">
+            <span class="difficulty-meter" aria-hidden="true"><i></i><i></i></span>
+            <span><strong>标准</strong><small>敌人瞄准更稳，适合练习走位和对枪。</small></span>
+          </button>
+          <button class="difficulty-option" type="button" data-difficulty="hard">
+            <span class="difficulty-meter" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span><strong>困难</strong><small>敌人反应迅速，进攻更紧凑。</small></span>
+          </button>
+        </div>
+      </dialog>
+      <dialog id="fill-dialog" aria-labelledby="fill-title" aria-describedby="fill-description">
+        <span class="section-kicker">QUICK MATCH · 2 VS 2</span>
+        <h2 id="fill-title">用 AI 补齐空位？</h2>
+        <p id="fill-description" aria-live="polite"></p>
+        <div class="actions">
+          <button type="button" id="confirm-fill">补齐并开战</button>
+          <button type="button" class="secondary" id="wait-for-players" autofocus>继续等待</button>
+        </div>
+      </dialog>
+      <section id="hud" hidden>
+        <div class="hud-cluster"><div id="scoreboard" class="hud-card scoreboard-card"></div><div id="round-status" class="hud-card round-card"></div></div>
+        <div id="player-status" class="hud-card player-card"></div>
+        <div id="skill-bar" aria-label="技能与冷却"></div>
+        <div id="damage-flash" aria-hidden="true"></div>
+        <div id="hit-confirm" hidden></div>
+        <div id="incoming-damage" hidden></div>
+        <div id="combat-status" hidden></div>
+        <div id="death-recap" hidden></div>
+        <div id="room-status" class="hud-card" hidden>
+          <div class="room-code-row"><span id="room-code"></span><button id="copy-room" type="button">复制</button></div>
+          <div id="room-roster"></div>
+          <div id="fill-status">
+            <span id="match-wait"></span>
+            <button type="button" id="offer-fill" hidden>AI 补位</button>
+          </div>
+          <div id="invite-friends" hidden>
+            <button type="button" id="load-friends">邀请好友</button>
+            <select id="invite-target" aria-label="选择好友" hidden></select>
+            <button type="button" id="send-invite" hidden>发送邀请</button>
+          </div>
+          <div id="invite-feedback" role="status"></div>
+        </div>
+        <div id="event-log" class="event-log"></div>
+      </section>
+      <label id="hero-switch" class="hero-switch" hidden>下一回合英雄<select id="match-hero"><option value="assault">游隼</option><option value="tank">铁壁</option><option value="disruptor">织网</option><option value="anchor">锚爪</option></select></label>
+      <div id="controls-hint" hidden>WASD 移动 · 左键射击 · E 核心技能 · Shift 战术技能 · Q 终极</div>
+      <div id="game-root"></div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

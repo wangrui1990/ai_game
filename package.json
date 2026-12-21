@@ -1,0 +1,27 @@
+{
+  "name": "ai-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run dev:client",
+    "dev:client": "npm run build:shared && vite --config apps/client/vite.config.ts",
+    "dev:server": "npm run build:shared && npm run build:server && node apps/server/dist/index.js",
+    "build": "npm run build:shared && npm run build:client && npm run build:server",
+    "build:shared": "tsc -p packages/shared/tsconfig.json",
+    "build:client": "vite build --config apps/client/vite.config.ts",
+    "build:server": "tsc -p apps/server/tsconfig.json",
+    "typecheck": "tsc -b packages/shared/tsconfig.json apps/client/tsconfig.json apps/server/tsconfig.json --pretty false",
+    "start:server": "node apps/server/dist/index.js"
+  },
+  "workspaces": [
+    "apps/client",
+    "apps/server",
+    "packages/shared"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  }
+}
