@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { WEAPON_NAMES, type BattleSnapshot, type CombatFeedback, type HeroId, type PlayerSnapshot, type Vec2 } from "@ai-game/shared";
 import { KillFeed } from "./kill-feed";
 import { gameAudio } from "./audio";
+import { DECK_SCALE_Y } from "./projection";
 
 const muzzleColors: Record<HeroId, number> = { assault: 0x80efff, tank: 0xffc857, disruptor: 0xe3a1ff, anchor: 0xff8652, medic: 0x62f4d2, escort: 0x9ac7ff, jammer: 0xff9de7, siege: 0xffc66e };
 const escape = (value: string): string => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
@@ -63,15 +64,14 @@ export class CombatFeedbackView {
       if (now - event.startedAt > 950 || this.labels.size >= 70) continue;
       let text = "", color = "#ffffff";
       if (event.kind === "damage") { text = event.label === "坠入裂谷" ? event.label : `−${amountText(event.amount)}`; color = event.targetTeam === viewer.team ? "#ff897a" : event.sourceId === viewerId ? "#ffe495" : "#f4d4bd"; }
-      if (event.kind === "heal") { text = `+${amountText(event.amount)} 治疗`; color = event.team === viewer.team ? "#9dffd3" : "#b5e6d0"; }
+      if (event.kind === "heal") { text = `+${amountText(event.amount)}`; color = event.team === viewer.team ? "#9dffd3" : "#b5e6d0"; }
       if (event.kind === "block") { text = `护盾 ${amountText(event.shieldAmount)}`; color = "#9be8ff"; }
       if (event.kind === "control" || event.kind === "destroy") { text = event.label; color = "#e5c3ff"; }
-      if (event.kind === "cast" && event.label !== WEAPON_NAMES[event.sourceHero]) { text = event.label; color = event.team === viewer.team ? "#a4f0df" : "#ffb5ad"; }
       if (text) {
         const label = this.scene.add.text(event.x, event.y - 44, text, {
-          fontFamily: '"Microsoft YaHei", sans-serif', fontSize: event.kind === "heal" ? "28px" : event.kind === "damage" ? "22px" : "13px",
+          fontFamily: '"Microsoft YaHei", sans-serif', fontSize: event.kind === "heal" || event.kind === "damage" ? "18px" : "13px",
           fontStyle: "bold", color, stroke: event.kind === "heal" ? "#071b19" : "#10151d", strokeThickness: event.kind === "heal" ? 6 : 4
-        }).setOrigin(0.5).setDepth(event.kind === "heal" ? 16 : 15);
+        }).setOrigin(0.5).setScale(1, 1 / DECK_SCALE_Y).setDepth(event.kind === "heal" ? 16 : 15);
         this.labels.set(event.id, { text: label, event });
       }
     }
@@ -88,7 +88,7 @@ export class CombatFeedbackView {
         const { x, y } = target ?? label.event;
         label.text.setPosition(x + 53 + offset * 17, y - 43 - (offset + 1) * 12 - age * .035);
       } else {
-        label.text.setPosition(label.event.x + offset * 12, label.event.y - 64 - (offset + 1) * 17 - age * .035);
+        label.text.setPosition(label.event.x + offset * 15, label.event.y - 83 - (offset + 1) * 17 - age * .035);
       }
       label.text.setAlpha(Math.min(1, (duration - age) / 350));
     }
@@ -113,7 +113,7 @@ export class CombatFeedbackView {
         if (isWeapon && age < 100) {
           const facing = snapshot.players.find(player => player.id === event.sourceId)?.aimAngle ?? 0;
           const dx = Math.cos(facing), dy = Math.sin(facing);
-          const x = event.x + dx * 30, y = event.y + dy * 30, flash = 1 - age / 100;
+          const x = event.x + dx * 37, y = event.y + dy * 37 - 10, flash = 1 - age / 100;
           const color = muzzleColors[event.sourceHero];
           graphics.fillStyle(color, flash * .36).fillCircle(x, y, 14);
           graphics.fillStyle(color, flash).fillTriangle(x - dy * 6, y + dx * 6, x + dy * 6, y - dx * 6, x + dx * 18 * flash, y + dy * 18 * flash);
@@ -127,7 +127,7 @@ export class CombatFeedbackView {
     const incomingVisible = viewer.alive && this.lastHit && hitAge < 2800;
     this.incoming.hidden = !incomingVisible;
     if (incomingVisible && this.lastHit) {
-      const angle = Math.atan2(this.lastHit.fromY - this.lastHit.y, this.lastHit.fromX - this.lastHit.x);
+      const angle = Math.atan2((this.lastHit.fromY - this.lastHit.y) * DECK_SCALE_Y, this.lastHit.fromX - this.lastHit.x);
       this.incoming.style.setProperty("--incoming-angle", `${angle + Math.PI / 2}rad`);
       const value = this.lastHit.kind === "block" ? `护盾 −${amountText(this.lastHit.shieldAmount)}` : `−${amountText(this.lastHit.amount)}${this.lastHit.shieldAmount ? ` · 挡 ${amountText(this.lastHit.shieldAmount)}` : ""}`;
       const markup = `<i class="damage-bearing">▲</i><b>${value}</b><span>${escape(this.lastHit.sourceName)} · ${escape(this.lastHit.label)}</span>`;

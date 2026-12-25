@@ -3,6 +3,7 @@ import Phaser from "phaser";
 import { Client, type Room } from "@colyseus/sdk";
 import { HERO_PRESENTATION, HeroVisual, installArenaArt } from "./art";
 import { preloadArena } from "./arena-art";
+import { DECK_SCALE_Y } from "./projection";
 import { HERO_UI, heroPortraitUrl, skillIcon } from "./ui-art";
 import { drawDevices, drawPlayerEffects, drawProjectile, Tracers } from "./combat-art";
 import { drawAbility, drawAim } from "./skill-art";
@@ -452,6 +453,9 @@ class ArenaScene extends Phaser.Scene {
     const availableHeight = Math.round(VIEW_WIDTH * frame.clientHeight / Math.max(1, frame.clientWidth));
     const height = touchLayout() ? Phaser.Math.Clamp(availableHeight, 600, 1200) : VIEW_HEIGHT;
     if (this.scale.width !== VIEW_WIDTH || this.scale.height !== height) this.scale.setGameSize(VIEW_WIDTH, height);
+    const layout = ARENAS[MODES[matchMode].map];
+    const zoom = Math.max(1.2, height / (layout.height * DECK_SCALE_Y));
+    this.cameras.main.setZoom(zoom, zoom * DECK_SCALE_Y);
   };
   private groundEffects!: Phaser.GameObjects.Graphics;
   private effectGraphics!: Phaser.GameObjects.Graphics;
@@ -516,7 +520,6 @@ class ArenaScene extends Phaser.Scene {
     window.addEventListener("resize", this.resizeView);
     document.addEventListener("touchlayout", this.resizeView);
     this.cameras.main.setBounds(0, 0, layout.width, layout.height);
-    this.cameras.main.setZoom(1.1);
     window.addEventListener("keydown", this.handleKeyDown);
     window.addEventListener("keyup", this.handleKeyUp);
     window.addEventListener("blur", this.handleWindowBlur);
@@ -632,6 +635,7 @@ class ArenaScene extends Phaser.Scene {
   private drawPlayers(snapshot: BattleSnapshot): void {
     const now = snapshot.serverTime + (mode === "online" ? Math.min(150, performance.now() - snapshotReceivedAt) : 0);
     const visualSnapshot = { ...snapshot, serverTime: now };
+    const own = snapshot.players.find(player => player.id === playerId);
     this.groundEffects.clear();
     this.effectGraphics.clear();
     drawDevices(this.groundEffects, visualSnapshot);
@@ -644,7 +648,7 @@ class ArenaScene extends Phaser.Scene {
         continue;
       }
       if (effect.kind === "repair" && effect.endX !== undefined) continue;
-      drawAbility(effect.kind === "shot" ? this.effectGraphics : this.groundEffects, effect, now);
+      drawAbility(effect.kind === "shot" ? this.effectGraphics : this.groundEffects, effect, now, own?.team);
     }
     this.tracers.finishFrame();
     const active = new Set(snapshot.players.map(player => player.id));
@@ -668,7 +672,7 @@ class ArenaScene extends Phaser.Scene {
         ? previousPlayer.y + (player.y - previousPlayer.y) * interpolation
         : player.y);
       const displayAngle = player.id === playerId && mode === "online" ? this.localInput.aimAngle : player.aimAngle;
-      const visual = this.players.get(player.id) ?? new HeroVisual(this, player, player.id === playerId);
+      const visual = this.players.get(player.id) ?? new HeroVisual(this, player, player.id === playerId, player.team === own?.team);
       this.players.set(player.id, visual);
       for (const event of snapshot.combat) visual.receive(event, player.id, now);
       visual.update(player, displayX, displayY, displayAngle, now);
@@ -688,8 +692,9 @@ class ArenaScene extends Phaser.Scene {
       if (!caster || !patient) continue;
       drawAbility(this.effectGraphics, { ...effect, x: caster.x, y: caster.y, endX: patient.x, endY: patient.y }, now);
     }
-    for (const visual of this.players.values()) visual.placeVitals(this.players.values(), ARENAS[MODES[snapshot.mode].map].height);
-    const own = snapshot.players.find(player => player.id === playerId);
+    const visuals = [...this.players.values()];
+    const placed: Phaser.GameObjects.Image[] = [];
+    for (const visual of visuals) visual.placeVitals(visuals, ARENAS[MODES[snapshot.mode].map].height, placed);
     if (own?.alive && snapshot.phase === "round") {
       this.mouseAim.draw(own, visualSnapshot, this.displayedPosition(playerId) ?? own, this.localInput);
     } else this.mouseAim.reset();

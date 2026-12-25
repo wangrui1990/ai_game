@@ -148,7 +148,7 @@ function armor(ctx: Context, hero: HeroId, light: string): void {
   }
 }
 
-function supportArmor(ctx: Context, hero: "medic" | "escort" | "jammer" | "siege", light: string): void {
+function supportArmor(ctx: Context, hero: "medic" | "escort" | "jammer" | "siege"): void {
   const shell = gradient(ctx, 10, 11, 53, 61, ...suits[hero]);
   const dark = suits[hero][3];
   const base = "#14243a";
@@ -163,11 +163,6 @@ function supportArmor(ctx: Context, hero: "medic" | "escort" | "jammer" | "siege
       line(ctx, [17, 39, 27, 34, 24, 50], "#caffef", 2);
       ctx.restore();
     }
-    glow(ctx, 32, 32, 22, 22, "#000a1efd");
-    form(ctx, "M21 16Q32 7 43 16L48 31 42 43H22L16 31Z", shell, edge, 2);
-    form(ctx, "M20 25L32 21 44 25 41 33 32 35 23 33Z", base);
-    line(ctx, [23, 28, 32, 25, 41, 28], light, 2.8);
-    line(ctx, [32, 42, 32, 54], "#a4ffe3", 3); line(ctx, [26, 48, 38, 48], "#a4ffe3", 3);
   } else if (hero === "escort") {
     form(ctx, "M5 16L23 9 33 19 50 12 60 23 55 51 35 61 10 52 2 37Z", shell, edge, 2.5);
     form(ctx, "M4 24L19 16 19 52 9 49 3 38Z", dark, edge);
@@ -176,32 +171,45 @@ function supportArmor(ctx: Context, hero: "medic" | "escort" | "jammer" | "siege
     form(ctx, "M1 21L10 11 16 14 16 40 11 48 5 42Z", base);
     line(ctx, [5, 22, 10, 17, 12, 37, 10, 41], "#a7d6ff", 2);
     line(ctx, [45, 26, 53, 22, 54, 29, 49, 43], "#a7d6ff", 3);
-    glow(ctx, 32, 32, 21, 23, "#03091bff");
-    form(ctx, "M24 15H40L47 29 41 42 32 49 22 42 18 29Z", shell, edge, 1.8);
-    form(ctx, "M19 27H45L42 32H22Z", base);
-    line(ctx, [23, 28, 41, 28], light, 2.5);
-    form(ctx, "M32 34L39 40 32 45 25 40Z", dark);
   } else if (hero === "jammer") {
     form(ctx, "M7 28L2 2 13 9 25 32 46 23 50 4 59 0 56 30 62 44 50 55 31 48 14 57 6 47Z", shell, edge, 2);
     form(ctx, "M4 27L15 29 20 41 6 47Z M59 24L47 29 43 45 58 44Z", dark, edge);
     line(ctx, [6, 13, 11, 23, 15, 25], "#ffc2ed", 2);
     line(ctx, [5, 30, 13, 33, 9, 40], "#ffbce6", 2);
-    glow(ctx, 32, 32, 21, 23, "#00051ce8");
     line(ctx, [53, 10, 49, 23, 54, 32], "#ffc2ed", 2);
-    form(ctx, "M21 18L35 12 47 21 49 32 39 45 25 43 16 30Z", shell, edge, 2);
-    form(ctx, "M18 28l16-7 12 8-13 11z", base);
-    for (const x of [24, 34, 42]) circle(ctx, x, 29 - Math.abs(x - 34) * .1, 2.3, light);
-    line(ctx, [16, 47, 24, 51, 31, 46], "#ff9bdc", 2);
   } else {
     form(ctx, "M4 45L8 20 18 11 33 24 46 10 59 14 64 47 57 55 38 50 24 57 12 54Z", shell, edge, 2.2);
     form(ctx, "M2 21L10 9 19 13 12 28 17 43 6 47Z", dark, edge, 2);
     for (const y of [24, 30, 36]) line(ctx, [5, y, 12, y - 2], "#ffd594", 2);
-    glow(ctx, 31, 31, 23, 22, "#00051cef");
     plate(ctx, 45, -4, 14, 52, 3, dark, edge, 2);
     plate(ctx, 43, -5, 18, 8, 2, base, edge, 1.7);
     line(ctx, [47, -1, 57, -1], "#ffd17b", 2);
     plate(ctx, 47, 2, 10, 27, 2, shell, edge);
     for (const y of [29, 34, 39]) line(ctx, [47, y, 57, y], "#ffcb7b", 2);
+  }
+}
+
+function supportHelmet(ctx: Context, hero: "medic" | "escort" | "jammer" | "siege", light: string): void {
+  const shell = gradient(ctx, 10, 11, 53, 61, ...suits[hero]);
+  const dark = suits[hero][3];
+  const base = "#14243a";
+  glow(ctx, 32, 34, 22, 23, "#000a1efd");
+  if (hero === "medic") {
+    form(ctx, "M21 16Q32 7 43 16L48 31 42 43H22L16 31Z", shell, edge, 2);
+    form(ctx, "M20 25L32 21 44 25 41 33 32 35 23 33Z", base);
+    line(ctx, [23, 28, 32, 25, 41, 28], light, 2.8);
+    line(ctx, [32, 42, 32, 54], "#a4ffe3", 3); line(ctx, [26, 48, 38, 48], "#a4ffe3", 3);
+  } else if (hero === "escort") {
+    form(ctx, "M24 15H40L47 29 41 42 32 49 22 42 18 29Z", shell, edge, 1.8);
+    form(ctx, "M19 27H45L42 32H22Z", base);
+    line(ctx, [23, 28, 41, 28], light, 2.5);
+    form(ctx, "M32 34L39 40 32 45 25 40Z", dark);
+  } else if (hero === "jammer") {
+    form(ctx, "M21 18L35 12 47 21 49 32 39 45 25 43 16 30Z", shell, edge, 2);
+    form(ctx, "M18 28l16-7 12 8-13 11z", base);
+    for (const x of [24, 34, 42]) circle(ctx, x, 29 - Math.abs(x - 34) * .1, 2.3, light);
+    line(ctx, [16, 47, 24, 51, 31, 46], "#ff9bdc", 2);
+  } else {
     form(ctx, "M16 18L32 12 45 23 41 42 28 48 18 41 13 27Z", shell, edge, 2);
     form(ctx, "M16 26L25 20 41 24 37 34 24 37Z", base);
     circle(ctx, 27, 28, 5, "#fff4bd", light, 2);
@@ -248,18 +256,21 @@ function helmet(ctx: Context, hero: HeroId, light: string): void {
 
 // Leave space around the 64px chassis for the projecting armour and the outline.
 export const HERO_TEXTURE_SIZE = 88;
-export function createHeroCanvas(hero: HeroId, team: TeamId): HTMLCanvasElement {
-  const key = `${hero}-${team}`;
+export const HERO_LAYERS = ["weapon", "armor", "helmet"] as const;
+export function createHeroCanvas(hero: HeroId, team: TeamId, layer?: typeof HERO_LAYERS[number]): HTMLCanvasElement {
+  const key = `${hero}-${team}-${layer ?? "preview"}`;
   const cached = sprites.get(key);
   if (cached) return cached;
-  const ctx = surface(HERO_TEXTURE_SIZE, HERO_TEXTURE_SIZE, 3);
+  const ctx = surface(HERO_TEXTURE_SIZE, HERO_TEXTURE_SIZE, 2);
   ctx.translate(12, 12);
   const light = team ? "#ff625d" : "#48f3ff";
-  gear(ctx, hero, light);
-  if (hero === "medic" || hero === "escort" || hero === "jammer" || hero === "siege") supportArmor(ctx, hero, light);
-  else {
-    armor(ctx, hero, light);
-    helmet(ctx, hero, light);
+  if (!layer || layer === "weapon") gear(ctx, hero, light);
+  if (hero === "medic" || hero === "escort" || hero === "jammer" || hero === "siege") {
+    if (!layer || layer === "armor") supportArmor(ctx, hero);
+    if (!layer || layer === "helmet") supportHelmet(ctx, hero, light);
+  } else {
+    if (!layer || layer === "armor") armor(ctx, hero, light);
+    if (!layer || layer === "helmet") helmet(ctx, hero, light);
   }
   ctx.save();
   ctx.globalCompositeOperation = "source-atop";
@@ -267,6 +278,15 @@ export function createHeroCanvas(hero: HeroId, team: TeamId): HTMLCanvasElement 
   ctx.fillRect(-10, -10, 84, 84);
   ctx.restore();
   sprites.set(key, ctx.canvas);
+  return ctx.canvas;
+}
+
+export function createBootCanvas(): HTMLCanvasElement {
+  const ctx = surface(20, 30, 2);
+  plate(ctx, 2, 1, 16, 27, 4, "#0c192c", "#050c18", 2);
+  plate(ctx, 3, 3, 14, 16, 3, gradient(ctx, 3, 2, 15, 18, "#b1cad7", "#394e69", "#192b43"), edge);
+  plate(ctx, 4, 16, 12, 10, 2, "#26384a", edge, 1.5);
+  line(ctx, [5, 19, 15, 19], "#637c91", 2);
   return ctx.canvas;
 }
 

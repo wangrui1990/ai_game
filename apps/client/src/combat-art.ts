@@ -7,6 +7,12 @@ type Graphics = Phaser.GameObjects.Graphics;
 const TAU = Math.PI * 2;
 
 function wall(g: Graphics, team: number, active: boolean, pulse: number) {
+  if (active) {
+    g.fillStyle(0x08182d).fillRoundedRect(-22, -19, 44, 41, 4);
+    g.lineStyle(2, team).lineBetween(-18, 19, 18, 19);
+    for (let x = -16; x <= 16; x += 8) g.lineStyle(4, 0x384e64).lineBetween(x, 5, x, 16);
+    g.save().translateCanvas(0, -17);
+  }
   g.fillStyle(0x101e30, active ? .99 : .36).fillRoundedRect(-22, -22, 44, 44, 4);
   g.lineStyle(2, team, active ? .94 : .4 + pulse * .5).strokeRoundedRect(-21, -21, 42, 42, 3);
   if (active) {
@@ -19,11 +25,19 @@ function wall(g: Graphics, team: number, active: boolean, pulse: number) {
   for (let x = -16; x < 16; x += 8) {
     g.lineStyle(4, 0xffc455, active ? .96 : .6).lineBetween(x, active ? 18 : 9, x + 5, active ? 13 : -9);
   }
+  if (active) g.restore();
 }
 
 function destructibleCover(g: Graphics, hp: number, maxHp: number, cargo: boolean) {
   const ratio = Math.max(0, Math.min(1, hp / maxHp));
-  g.fillStyle(0x060c19, .65).fillRoundedRect(-27, -15, 64, 45, 6);
+  g.fillStyle(0x060c19, .55).fillRoundedRect(-26, -15, 66, 49, 6);
+  g.fillStyle(0x0b1728).fillRoundedRect(-31, -14, 62, 37, 5);
+  g.fillStyle(cargo ? 0x9a571e : 0x315369).fillRoundedRect(-28, -3, 56, 22, 4);
+  for (const x of [-20, -5, 10]) {
+    g.fillStyle(0x17283c).fillRect(x, 6, 10, 12);
+    g.lineStyle(2, 0x7189a3).lineBetween(x + 1, 8, x + 1, 16);
+  }
+  g.save().translateCanvas(0, -11);
   g.fillStyle(0x182c43, .98).fillRoundedRect(-30, -21, 60, 42, 5);
   g.lineStyle(6, 0x08121f).strokeRoundedRect(-30, -21, 60, 42, 5);
   g.lineStyle(2.5, 0xe6f2ff).strokeRoundedRect(-30, -21, 60, 42, 5);
@@ -54,6 +68,7 @@ function destructibleCover(g: Graphics, hp: number, maxHp: number, cargo: boolea
     g.lineStyle(3, 0x0d1524).beginPath().moveTo(3, -17).lineTo(-5, -7).lineTo(1, -3).lineTo(-7, 8).strokePath();
     if (ratio < .4) g.lineStyle(2, 0xff9a73).beginPath().moveTo(18, -10).lineTo(12, 2).lineTo(17, 6).lineTo(13, 14).strokePath();
   }
+  g.restore();
   g.fillStyle(0x07111e, .95).fillRect(-22, 25, 44, 4);
   g.fillStyle(light, .95).fillRect(-21, 26, 42 * ratio, 2);
 }
@@ -65,6 +80,9 @@ function gate(g: Graphics, object: ArenaObject, now: number) {
   const pulse = warning ? .76 + .24 * Math.sin(now / 72) : 1;
   if (closed) {
     g.fillStyle(0x071322, .6).fillRoundedRect(-50, -11, 104, 35, 5);
+    g.fillStyle(0x182c43).fillRoundedRect(-48, -12, 96, 27, 3);
+    g.lineStyle(3, light).lineBetween(-30, 11, 30, 11);
+    g.save().translateCanvas(0, -10);
     g.fillStyle(0x122032).fillRoundedRect(-48, -15, 96, 30, 4);
     g.lineStyle(7, 0x071322).strokeRoundedRect(-48, -15, 96, 30, 4);
     g.lineStyle(3, 0xe6f2ff).strokeRoundedRect(-48, -15, 96, 30, 4);
@@ -74,6 +92,7 @@ function gate(g: Graphics, object: ArenaObject, now: number) {
       }
     }
     g.lineStyle(4, 0xfff2dc).lineBetween(-7, -7, 7, 7).lineBetween(7, -7, -7, 7);
+    g.restore();
   } else {
     // Both open and warning states allow passage. Keep the floor visible between the posts.
     g.fillStyle(light, .12).fillRect(-40, -24, 80, 48);
@@ -101,6 +120,8 @@ function gate(g: Graphics, object: ArenaObject, now: number) {
 function beacon(g: Graphics, team: number, now: number) {
   const t = (now % 950) / 950;
   g.fillStyle(0x082346, .82).fillCircle(0, 0, 20);
+  g.fillStyle(team, .16).fillRect(-13, -30, 26, 30);
+  g.lineStyle(2.5, team, 1 - t).strokeEllipse(0, -38 * t, 32, 14);
   g.lineStyle(2, team, 1 - t).strokeCircle(0, 0, 22 + t * 15);
   g.lineStyle(1, team, .8).strokeCircle(0, 0, 18);
   for (let i = 0; i < 3; i++) {
@@ -115,18 +136,28 @@ function beacon(g: Graphics, team: number, now: number) {
 }
 
 function prism(g: Graphics, team: number, active: boolean) {
+  g.fillStyle(0x190f31, .79).fillEllipse(1, 6, 30, 21);
+  g.lineStyle(2, team, .8).strokeEllipse(0, 4, 27, 18);
+  g.save().translateCanvas(0, active ? -10 : 0);
   g.fillStyle(team, .19).fillCircle(0, 0, 19);
   g.fillStyle(0x240e46).beginPath().moveTo(0, -16).lineTo(12, 0).lineTo(0, 16).lineTo(-12, 0).closePath().fillPath();
   g.lineStyle(2, team).strokePath();
   g.fillStyle(0xc982ff).fillTriangle(-8, 0, 0, -11, 0, 11);
   g.fillStyle(0x7e4ede).fillTriangle(8, 0, 0, -11, 0, 11);
   g.fillStyle(active ? 0xffffff : 0x653696).fillCircle(0, 0, 4);
+  g.restore();
 }
 
-function electricLine(g: Graphics, dx: number, dy: number, team: number, now: number, active: boolean) {
+function electricLine(g: Graphics, dx: number, dy: number, team: number, now: number, active: boolean, fence = false) {
   g.lineStyle(active ? 10 : 3, team, .25).lineBetween(0, 0, dx, dy);
   g.lineStyle(active ? 3 : 1, team, active ? 1 : .65).lineBetween(0, 0, dx, dy);
   if (!active) return;
+  if (fence) {
+    g.fillStyle(0xc07aff, .17).beginPath().moveTo(0, 0).lineTo(dx, dy)
+      .lineTo(dx, dy - 25).lineTo(0, -25).closePath().fillPath();
+    g.lineStyle(2, team, .85).lineBetween(0, -25, dx, dy - 25);
+  }
+  g.save().translateCanvas(0, fence ? -14 : 0);
   const t = (now % 860) / 860;
   g.lineStyle(1.6, 0xf6caff).beginPath().moveTo(0, 0);
   for (let i = 1; i < 12; i++) {
@@ -136,6 +167,7 @@ function electricLine(g: Graphics, dx: number, dy: number, team: number, now: nu
   g.lineTo(dx, dy).strokePath();
   g.fillStyle(0xc16aff, .4).fillCircle(dx * t, dy * t, 8);
   g.fillStyle(0xffffff).fillCircle(dx * t, dy * t, 3);
+  g.restore();
 }
 
 function well(g: Graphics, team: number, now: number, active: boolean) {
@@ -172,8 +204,25 @@ function well(g: Graphics, team: number, now: number, active: boolean) {
   g.restore();
 }
 
-function shield(g: Graphics, team: number, now: number) {
+// The foot of each light panel is the blocking segment, even when viewed edge on.
+function lightPanel(g: Graphics, x1: number, y1: number, x2: number, y2: number, height: number, team: number, strength: number) {
+  g.fillStyle(team, strength * .22).beginPath().moveTo(x1, y1).lineTo(x2, y2)
+    .lineTo(x2, y2 - height).lineTo(x1, y1 - height).closePath().fillPath();
+  g.lineStyle(2, team, strength * .75).lineBetween(x1, y1, x1, y1 - height);
+  g.lineStyle(4, team, strength).lineBetween(x1, y1 - height, x2, y2 - height);
+  g.lineStyle(1.5, 0xf1ffff, strength).lineBetween(x1, y1 - height, x2, y2 - height);
+}
+
+function shield(g: Graphics, team: number, now: number, angle: number) {
   const half = Math.PI / 3;
+  const height = 34 + Math.sin(now / 140) * 2;
+  for (let i = 0; i < 8; i++) {
+    const a = angle - half + i * half / 4;
+    const b = a + half / 4;
+    lightPanel(g, 55 * Math.cos(a), 55 * Math.sin(a), 55 * Math.cos(b), 55 * Math.sin(b),
+      height, team, .85 + .15 * Math.cos(now / 120 - i));
+  }
+  g.rotateCanvas(angle);
   g.fillStyle(team, .09).slice(0, 0, 55, -half, half).fillPath();
   g.lineStyle(14, team, .26).beginPath().arc(0, 0, 49, -half, half).strokePath();
   g.lineStyle(4, team).beginPath().arc(0, 0, 55, -half, half).strokePath();
@@ -200,6 +249,10 @@ function supportDevice(g: Graphics, object: ArenaObject, team: number, now: numb
   const opacity = active ? 1 : .42;
   if (object.kind === "screen") {
     const half = SKILL_RULES.escort.screenHalf;
+    const dx = -Math.sin(object.angle) * half, dy = Math.cos(object.angle) * half;
+    for (let i = -3; i < 3; i++) {
+      lightPanel(g, dx * i / 3, dy * i / 3, dx * (i + 1) / 3, dy * (i + 1) / 3, active ? 36 : 8, team, opacity);
+    }
     g.save().rotateCanvas(object.angle);
     g.fillStyle(0x679bff, opacity * .36).fillRect(-7, -half, 14, half * 2);
     g.lineStyle(4, team, opacity).lineBetween(0, -half, 0, half);
@@ -225,7 +278,12 @@ function supportDevice(g: Graphics, object: ArenaObject, team: number, now: numb
     const a = i * TAU / 6 + now / 1800;
     g.lineStyle(3, accent, opacity).beginPath().arc(0, 0, radius - 5, a, a + .38).strokePath();
   }
+  const lift = active ? 16 + 3 * Math.sin(now / 175) : 3;
   g.fillStyle(0x030d21, .7).fillEllipse(2, 9, 43, 26);
+  g.fillStyle(0x102136).fillEllipse(0, 4, 40, 27);
+  g.lineStyle(2, team, opacity).strokeEllipse(0, 4, 40, 27);
+  g.fillStyle(accent, .26).fillRect(-12, -lift, 24, lift + 6);
+  g.save().translateCanvas(0, -lift);
   g.fillStyle(0x172d49).fillCircle(0, 0, 18);
   g.lineStyle(3, team, opacity).strokeCircle(0, 0, 17);
   g.lineStyle(1, 0xffffff, opacity * .65).beginPath().arc(0, 0, 14, Math.PI, TAU).strokePath();
@@ -237,6 +295,7 @@ function supportDevice(g: Graphics, object: ArenaObject, team: number, now: numb
       g.lineStyle(2, accent, opacity).beginPath().arc(0, 0, 22 + 2 * Math.sin(now / 95), a - .7, a + .7).strokePath();
     }
   }
+  g.restore();
 }
 
 const deviceDelay: Partial<Record<ArenaObject["kind"], number>> = {
@@ -281,7 +340,7 @@ export function drawDevices(g: Graphics, snapshot: BattleSnapshot): void {
       for (const other of snapshot.objects) {
         if (other.kind !== "node" || other.groupId !== node.groupId || other.id <= node.id || !hasLineOfSight(node, other, covers)) continue;
         g.save().translateCanvas(node.x, node.y);
-        electricLine(g, other.x - node.x, other.y - node.y, teamLight(node.team), now, node.activeAt <= now);
+        electricLine(g, other.x - node.x, other.y - node.y, teamLight(node.team), now, node.activeAt <= now, true);
         g.restore();
       }
     }
@@ -310,8 +369,9 @@ export function drawDevices(g: Graphics, snapshot: BattleSnapshot): void {
       g.lineStyle(3, 0xffdc8e).beginPath().arc(0, 0, 25, -Math.PI / 2, -Math.PI / 2 + progress * TAU).strokePath();
     }
     if (kind !== "cover" && kind !== "gate") {
-      g.fillStyle(0x08111b, .95).fillRect(-16, -31, 32, 4);
-      g.fillStyle(team, .95).fillRect(-15, -30, 30 * object.hp / object.maxHp, 2);
+      const top = kind === "well" ? -31 : -48;
+      g.fillStyle(0x08111b, .95).fillRect(-16, top, 32, 4);
+      g.fillStyle(team, .95).fillRect(-15, top + 1, 30 * object.hp / object.maxHp, 2);
       const remaining = Math.max(0, Math.min(1, (expiresAt - now) / (expiresAt - activeAt)));
       g.fillStyle(team, .65).fillRect(-15, 27, 30 * remaining, 2);
     }
@@ -337,8 +397,8 @@ export function drawPlayerEffects(g: Graphics, player: PlayerSnapshot, x: number
     g.restore();
   }
   if (player.hero === "tank" && player.shield > 0 && player.shieldUntil > now) {
-    g.save().translateCanvas(x, y).rotateCanvas(angle);
-    shield(g, teamLight(player.team), now);
+    g.save().translateCanvas(x, y);
+    shield(g, teamLight(player.team), now, angle);
     g.restore();
   }
   if (player.slowUntil > now) {
@@ -409,7 +469,7 @@ export class Tracers {
   }
 }
 
-function blast(g: Graphics, radius: number, team: number, t: number) {
+function blast(g: Graphics, radius: number, team: number, t: number, artillery: boolean) {
   const alpha = 1 - t;
   const ring = radius * (1 - alpha ** 3);
   g.fillStyle(0xffb969, alpha * .2).fillCircle(0, 0, ring);
@@ -417,6 +477,20 @@ function blast(g: Graphics, radius: number, team: number, t: number) {
   g.lineStyle(2, 0xfff4bc, alpha).strokeCircle(0, 0, ring);
   g.fillStyle(0xff7439, alpha * .65).fillCircle(0, 0, 42 * alpha);
   g.fillStyle(0xffffdd, alpha).fillCircle(0, 0, 22 * alpha);
+  if (artillery) {
+    const height = 145 * alpha;
+    g.fillStyle(team, alpha * .6).fillTriangle(-20, -height, 20, -height, 0, 3);
+    g.lineStyle(9 * alpha, 0xffefaf, alpha).lineBetween(0, 0, 0, -height);
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = i * TAU / 8 + .23;
+    const reach = ring * .58;
+    const x = Math.cos(a) * reach, y = Math.sin(a) * reach;
+    const h = (i % 2 ? 55 : 80) * 4 * t * (1 - t);
+    g.fillStyle(0x351633, .32 * alpha).fillEllipse(x, y, 11, 6);
+    g.lineStyle(3, 0xffa04e, alpha).lineBetween(x * .8, y * .8 - h * .8, x, y - h);
+    g.fillStyle(0xfff1bc, alpha).fillCircle(x, y - h, 3);
+  }
   for (let i = 0; i < 14; i++) {
     g.rotateCanvas(TAU / 14);
     const tip = ring * (i % 2 ? .78 : 1.1);
@@ -474,7 +548,7 @@ export function drawProjectile(g: Graphics, tracers: Tracers, effect: ActiveEffe
   if (kind === "blast") {
     const progress = Math.max(0, Math.min(1, (now - effect.startedAt) / (effect.expiresAt - effect.startedAt)));
     g.save().translateCanvas(x, y);
-    blast(g, effect.radius, team, progress);
+    blast(g, effect.radius, team, progress, effect.variant === "artillery");
     g.restore();
   } else if (kind === "bomb") {
     g.save().translateCanvas(x, y).rotateCanvas(angle);

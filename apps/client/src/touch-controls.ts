@@ -1,4 +1,5 @@
 import type { BattleSnapshot, PlayerInput } from "@ai-game/shared";
+import { DECK_SCALE_Y, deckAngle } from "./projection";
 
 const coarsePointer = window.matchMedia("(pointer: coarse)");
 let touchEnabled = coarsePointer.matches;
@@ -137,7 +138,7 @@ export class TouchControls {
     stick.element.style.setProperty("--dx", stick.x * stick.radius + "px");
     stick.element.style.setProperty("--dy", stick.y * stick.radius + "px");
     if (stick === this.fire && !neutral) {
-      this.aim = { angle: Math.atan2(y, x), distance: Math.max(60, 465 * length / scale) };
+      this.aim = { angle: deckAngle(x, y), distance: Math.max(60, 465 * length / scale) };
     }
   }
 
@@ -152,7 +153,7 @@ export class TouchControls {
     if (!cast.moved) return;
     cast.cancelled = length < 9;
     cast.aim = cast.cancelled ? undefined : {
-      angle: Math.atan2(y, x), distance: Math.min(465, length * 8)
+      angle: deckAngle(x, y), distance: Math.min(465, length * 8)
     };
     cast.element.classList.toggle("cancelled", cast.cancelled);
     this.hint.textContent = cast.cancelled ? "松开取消" : "松开释放 · 拉回取消";
@@ -195,7 +196,7 @@ export class TouchControls {
   apply(input: PlayerInput) {
     if (!this.enabled) return;
     if (this.move) {
-      input.moveX = this.move.x;
+      input.moveX = this.move.x * DECK_SCALE_Y;
       input.moveY = this.move.y;
     }
     const directed = this.pending ?? this.cast;

@@ -213,6 +213,10 @@ export function drawAim(g: Graphics, x: number, y: number, hero: HeroId, input: 
 
 // All paths use a local +X firing axis. Team colours mark the perimeter, hero colours the interior.
 export function chain(g: Graphics, x: number, y: number, endX: number, endY: number, team: number, alpha: number) {
+  const span = Math.hypot(endX - x, endY - y);
+  const lift = Math.min(13, span * .1);
+  g.lineStyle(6, 0x11172e, .32 * alpha).lineBetween(x, y + 4, endX, endY + 4);
+  y -= lift;
   const length = Math.hypot(endX - x, endY - y);
   g.save().translateCanvas(x, y).rotateCanvas(Math.atan2(endY - y, endX - x));
   g.lineStyle(6, 0x121a2c, alpha).lineBetween(0, 0, length, 0);
@@ -229,6 +233,13 @@ function dash(g: Graphics, length: number, variant: ActiveEffect["variant"], tea
   const heavy = variant === "charge";
   const recall = variant === "recall";
   const accent = heavy ? 0xffb643 : recall ? 0x99a4ff : 0x6ffaff;
+  g.lineStyle(6, team, alpha * .8).lineBetween(length * t, 0, length, 0);
+  for (let i = 0; i < 3; i++) {
+    const x = length * (i + 1) * .25;
+    const height = (heavy ? 30 : 19) * (1 - t);
+    g.lineStyle(3, team, alpha * .65).beginPath().moveTo(x - 7, -height)
+      .lineTo(x + 6, 0).lineTo(x - 7, height).strokePath();
+  }
   g.lineStyle(heavy ? 40 : 31, team, alpha * .14).lineBetween(0, 0, length, 0);
   for (const side of [-1, 1]) {
     const y = side * (heavy ? 20 : 13);
@@ -253,7 +264,7 @@ function dash(g: Graphics, length: number, variant: ActiveEffect["variant"], tea
   }
 }
 
-function wave(g: Graphics, effect: ActiveEffect, t: number, alpha: number, team: number) {
+function wave(g: Graphics, effect: ActiveEffect, t: number, alpha: number, team: number, angle: number) {
   const scan = effect.kind === "scan";
   const repulse = effect.variant === "repulse";
   const accent = scan ? 0xc582ff : repulse ? 0xff7543 : 0xffc247;
@@ -268,7 +279,17 @@ function wave(g: Graphics, effect: ActiveEffect, t: number, alpha: number, team:
     }
     const sweep = (2 * t - 1) * arc;
     g.fillStyle(team, alpha * .18).slice(0, 0, radius, Math.max(-arc, sweep - .28), sweep).fillPath();
-    g.lineStyle(2, 0xf3d6ff, alpha).lineBetween(0, 0, radius * Math.cos(sweep), radius * Math.sin(sweep));
+    const x = radius * Math.cos(sweep), y = radius * Math.sin(sweep);
+    // Counterrotate the height vector so the moving scan always rises off the deck.
+    const upX = -36 * Math.sin(angle), upY = -36 * Math.cos(angle);
+    g.fillStyle(0xb373ff, alpha * .3).beginPath().moveTo(0, 0).lineTo(x, y)
+      .lineTo(x + upX, y + upY).lineTo(upX, upY).closePath().fillPath();
+    g.lineStyle(3, 0xf3d6ff, alpha).lineBetween(0, 0, x, y);
+    g.lineStyle(2, team, alpha).lineBetween(upX, upY, x + upX, y + upY);
+    for (let i = 1; i <= 8; i++) {
+      const u = i / 8;
+      g.lineStyle(2, 0xf3daff, alpha * .7).lineBetween(u * x, u * y, u * x + upX, u * y + upY);
+    }
   }
   g.lineStyle(scan ? 10 : 18, accent, alpha * .3).beginPath().arc(0, 0, front, -arc, arc).strokePath();
   g.lineStyle(3, 0xfff5ee, alpha).beginPath().arc(0, 0, front, -arc, arc).strokePath();
@@ -308,7 +329,7 @@ function reveal(g: Graphics, trap: boolean, t: number, team: number, alpha: numb
   }
 }
 
-export function drawAbility(g: Graphics, effect: ActiveEffect, now: number) {
+export function drawAbility(g: Graphics, effect: ActiveEffect, now: number, viewerTeam?: TeamId) {
   const { x, y, radius, variant, kind } = effect;
   const team = teamLight(effect.team);
   const t = Math.max(0, Math.min(1, (now - effect.startedAt) / Math.max(1, effect.expiresAt - effect.startedAt)));
@@ -336,29 +357,49 @@ export function drawAbility(g: Graphics, effect: ActiveEffect, now: number) {
   if (kind === "mortar") {
     // The perimeter is the hit area. The shrinking ring is the time to impact.
     const intensity = .7 + .3 * Math.cos(t * 23);
-    g.fillStyle(team, .09 + .16 * t).fillCircle(0, 0, radius);
-    g.lineStyle(3, team).strokeCircle(0, 0, radius);
-    g.lineStyle(2.5, 0xffd17c, intensity).strokeCircle(0, 0, radius * (1 - t));
-    g.lineStyle(2, 0xfff4df).lineBetween(-9, 0, 9, 0).lineBetween(0, -9, 0, 9);
+    const danger = effect.team !== viewerTeam;
+    const ink = danger ? 0xff5743 : 0x64ecff;
+    g.fillStyle(ink, danger ? .14 + .19 * t : .08).fillCircle(0, 0, radius);
+    g.lineStyle(7, 0x0e1a30, .64).strokeCircle(0, 0, radius);
+    g.lineStyle(3.5, ink).strokeCircle(0, 0, radius);
+    g.lineStyle(3, danger ? 0xffd17c : 0xc2ffff, intensity).strokeCircle(0, 0, radius * (1 - t));
+    if (danger) {
+      g.fillStyle(0x531b25, .9).fillTriangle(0, -21, -19, 14, 19, 14);
+      g.lineStyle(2, 0xffc877).strokeTriangle(0, -21, -19, 14, 19, 14);
+      g.lineStyle(4, 0xfffbe7).lineBetween(0, -10, 0, 2);
+      g.fillStyle(0xfffbe7).fillCircle(0, 8, 2.5);
+    } else {
+      g.lineStyle(2, 0xd9ffff).strokeCircle(0, 0, 12).lineBetween(-16, 0, 16, 0).lineBetween(0, -16, 0, 16);
+    }
+    const drop = Math.min(1, (1 - t) * 2.4);
+    const h = 140 * drop;
+    g.lineStyle(3, ink, .44).lineBetween(0, -140, 0, -19);
+    g.fillStyle(ink, .82).fillTriangle(-8, -h - 26, 8, -h - 26, 0, -h);
+    g.lineStyle(3, 0xffffff, .94).lineBetween(0, -h - 26, 0, -h - 6);
     for (let i = 0; i < 8; i++) {
       g.rotateCanvas(TAU / 8);
-      g.fillStyle(0xffb85e, intensity).fillTriangle(radius - 4, -5, radius - 15, 0, radius - 4, 5);
+      if (danger) g.fillStyle(0xffb85e, intensity).fillTriangle(radius - 4, -6, radius - 17, 0, radius - 4, 6);
+      else g.lineStyle(3, ink).lineBetween(radius, 0, radius - 10, 0);
     }
   } else if (kind === "repair" && effect.endX !== undefined) {
     // A layered beam makes basic support fire readable during crowded fights.
     const pulse = .5 + .5 * Math.sin(t * TAU * 3);
-    g.lineStyle(22, 0x3dffc0, alpha * .16).lineBetween(0, 0, dx, dy);
-    g.lineStyle(9, 0x4dffc5, alpha * (.48 + pulse * .12)).lineBetween(0, 0, dx, dy);
-    g.lineStyle(3.5, 0xe1fff2, alpha).lineBetween(0, 0, dx, dy);
-    for (const amount of [.2, .52, .84]) {
-      const travel = (amount + t * .7) % 1;
-      g.fillStyle(0xffffff, alpha).fillCircle(dx * travel, dy * travel, 5 + pulse * 2);
-      g.lineStyle(2, 0x7dffd1, alpha * .8).strokeCircle(dx * travel, dy * travel, 9 + pulse * 3);
+    const height = Math.min(44, Math.hypot(dx, dy) * .16);
+    const beamY = (u: number) => dy * u - 13 - 4 * u * (1 - u) * height;
+    g.lineStyle(5, 0x091b29, alpha * .34).lineBetween(0, 2, dx, dy + 2);
+    for (const [width, tint, opacity] of [[18, team, .3], [9, 0x37f4ab, .76], [3, 0xf0fffb, 1]]) {
+      g.lineStyle(width, tint, alpha * opacity).beginPath().moveTo(0, beamY(0));
+      for (let i = 1; i <= 16; i++) g.lineTo(dx * i / 16, beamY(i / 16));
+      g.strokePath();
+    }
+    for (const amount of [.15, .65]) {
+      const u = (amount + t * .92) % 1;
+      const px = dx * u, py = beamY(u);
+      g.fillStyle(0x074e4e, alpha).fillCircle(px, py, 10);
+      g.lineStyle(3, 0xa8ffdf, alpha).lineBetween(px - 6, py, px + 6, py).lineBetween(px, py - 6, px, py + 6);
     }
     g.fillStyle(0x6dffc2, alpha * .2).fillCircle(dx, dy, radius + 17 + pulse * 5);
     g.lineStyle(4, 0xe0fff1, alpha).strokeCircle(dx, dy, radius + 8 + pulse * 4);
-    g.lineStyle(3, 0x63ffbd, alpha).strokeCircle(dx, dy, radius + 23 + pulse * 5);
-    g.lineStyle(4, 0xeafff6, alpha).lineBetween(dx - 11, dy, dx + 11, dy).lineBetween(dx, dy - 11, dx, dy + 11);
   } else if (kind === "surge" && effect.endX !== undefined) {
     g.rotateCanvas(Math.atan2(effect.endY ?? 0, effect.endX));
     const half = Math.PI / 3;
@@ -375,17 +416,26 @@ export function drawAbility(g: Graphics, effect: ActiveEffect, now: number) {
     g.lineStyle(4, tint, alpha).strokeCircle(0, 0, r);
     for (let i = 0; i < 8; i++) {
       const a = i * TAU / 8;
-      const px = r * .78 * Math.cos(a), py = r * .78 * Math.sin(a);
+      const px = r * .78 * Math.cos(a), py = r * .78 * Math.sin(a) - 26 * t;
       if (kind === "repair") {
-        g.lineStyle(3, tint, alpha).lineBetween(px - 5, py, px + 5, py).lineBetween(px, py - 5, px, py + 5);
+        g.lineStyle(4, tint, alpha).lineBetween(px - 7, py, px + 7, py).lineBetween(px, py - 7, px, py + 7);
+      } else if (kind === "guard") {
+        g.lineStyle(3, tint, alpha).beginPath().moveTo(px - 8, py - 7).lineTo(px + 8, py - 7)
+          .lineTo(px + 7, py + 3).lineTo(px, py + 10).lineTo(px - 7, py + 3).closePath().strokePath();
+      } else if (kind === "surge") {
+        g.lineStyle(3, tint, alpha).beginPath().moveTo(px + 5, py - 11).lineTo(px - 5, py + 1)
+          .lineTo(px + 5, py - 1).lineTo(px - 5, py + 11).strokePath();
       } else {
-        g.lineStyle(2, tint, alpha).beginPath().arc(0, 0, r * .79, a + t, a + t + .4).strokePath();
+        g.fillStyle(0xdbffff, alpha).fillTriangle(px, py - 14, px - 5, py, px + 5, py);
+        g.fillTriangle(px, py + 14, px - 5, py, px + 5, py);
+        g.lineStyle(2, tint, alpha).beginPath().arc(0, -26 * t, r * .78, a + .13, a + .64).strokePath();
       }
     }
   } else if (kind === "scan" || kind === "shockwave") {
     // The scan stores a unit direction, whereas impacts carry a world endpoint.
-    g.rotateCanvas(kind === "scan" ? Math.atan2(effect.endY ?? 0, effect.endX ?? 1) : Math.atan2(dy, dx));
-    wave(g, effect, t, alpha, team);
+    const angle = kind === "scan" ? Math.atan2(effect.endY ?? 0, effect.endX ?? 1) : Math.atan2(dy, dx);
+    g.rotateCanvas(angle);
+    wave(g, effect, t, alpha, team, angle);
   } else if (kind === "dash") {
     g.rotateCanvas(Math.atan2(dy, dx));
     dash(g, Math.hypot(dx, dy), variant, team, t, alpha);

@@ -273,20 +273,22 @@ function rails(ctx: Context, W: number, H: number): void {
 
 function coverGeometry(rect: MapRect) {
   const tower = rect.kind === "high" && rect.height >= 136 && rect.width >= 118;
-  const face = tower ? 34 : rect.kind === "high" ? 20 : 7;
+  const face = tower ? 46 : rect.kind === "high" ? 31 : 13;
   const side = tower ? 15 : rect.kind === "high" ? 12 : 5;
-  return { tower, face, side, roofWidth: rect.width - side, roofHeight: rect.height - face };
+  const rise = tower ? 23 : rect.kind === "high" ? 16 : 6;
+  return { tower, face, side, rise, roofWidth: rect.width - side, roofHeight: rect.height + rise - face };
 }
 
 // The base stays aligned with the collision rectangle. Bevels and lighting are baked into the deck.
 function cover(ctx: Context, rect: MapRect): void {
-  const { x, y, width: w, height: h, kind } = rect;
+  const { x, y, width: w, kind } = rect;
   const high = kind === "high";
-  const { tower, face, side, roofWidth: rw, roofHeight: rh } = coverGeometry(rect);
+  const { tower, face, side, rise, roofWidth: rw, roofHeight: rh } = coverGeometry(rect);
+  const h = rect.height + rise;
   const cut = high ? 5 : 3;
   const led = high ? "#86eaff" : "#ffc069";
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(x, y - rise);
 
   const shadow = high ? (tower ? 56 : 35) : 15;
   ctx.save();
@@ -370,8 +372,8 @@ function cover(ctx: Context, rect: MapRect): void {
 
 export const turbineMounts = (arena: ArenaLayout) => arena.covers.filter(r => coverGeometry(r).tower)
   .map(r => {
-    const { roofWidth, roofHeight } = coverGeometry(r);
-    return { x: r.x + roofWidth / 2, y: r.y + roofHeight / 2 };
+    const { roofWidth, roofHeight, rise } = coverGeometry(r);
+    return { x: r.x + roofWidth / 2, y: r.y - rise + roofHeight / 2 };
   });
 
 export function createTurbineCanvas(): HTMLCanvasElement {
@@ -476,14 +478,89 @@ export function createArenaCanvas(arena: ArenaLayout): HTMLCanvasElement {
 
 const riftTexture = "arena-rift-v2";
 
+// The source contains the plan view. Reuse each machine's painted top and build
+// its front face down to the collision footprint once, at the source resolution.
+function raisedRift(image: HTMLImageElement | HTMLCanvasElement, arena: ArenaLayout): HTMLCanvasElement {
+  const ctx = surface(image.width, image.height);
+  ctx.drawImage(image, 0, 0);
+  const scale = image.width / arena.width;
+  ctx.scale(scale, scale);
+  for (const rect of arena.covers) {
+    const { x, y, width: w, height: h } = rect;
+    if (!x || !y || x + w === arena.width || y + h === arena.height) continue;
+    const high = rect.kind === "high";
+    const { rise, face } = coverGeometry(rect);
+    const cut = high ? 9 : 5;
+    const top = h - face;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.save();
+    ctx.shadowColor = "#01091fbc";
+    ctx.shadowOffsetX = face * .42 * scale;
+    ctx.shadowOffsetY = face * .58 * scale;
+    ctx.shadowBlur = face * .38 * scale;
+    plate(ctx, 0, 0, w, h, cut, "#0c1525");
+    ctx.restore();
+    plate(ctx, 0, -rise, w, h + rise, cut,
+      gradient(ctx, 0, top, 0, h, "#0a1324", "#415672", "#25394e", "#101c30"), "#081322", 6);
+    for (const sx of [6, w - 15]) {
+      plate(ctx, sx, top + 1, 9, face - 5, 2, "#465975", "#0a1629", 2);
+      line(ctx, [sx + 2, top + 3, sx + 2, h - 9], "#9eb6cf", 2);
+    }
+    if (high) {
+      for (let i = 23; i < w - 18; i += 12) {
+        line(ctx, [i, top + 4, i - 5, h - 14], "#0c192b", 6);
+        line(ctx, [i + 3, top + 5, i - 2, h - 13], "#5c7890", 2);
+      }
+    }
+    const lamp = high ? "#84e3ff" : "#ffbe42";
+    const half = Math.min(w * .24, 26);
+    glow(ctx, w / 2, h - 5, half * 1.6, 12, lamp + "80");
+    line(ctx, [w / 2 - half, h - 6, w / 2 + half, h - 6], lamp, 4);
+    plate(ctx, 0, -rise, w, h + rise, cut, clear, high ? "#cfe7ff" : "#ffc551", 2);
+    ctx.beginPath();
+    ctx.roundRect(0, -rise, w, top + rise, cut);
+    ctx.clip();
+    ctx.drawImage(image, x * scale, y * scale, w * scale, h * scale, 0, -rise, w, top + rise);
+    ctx.restore();
+    plate(ctx, x, y - rise, w, top + rise, cut, clear, high ? "#ecf9ff" : "#ffd165", 3);
+  }
+  for (const { x, y, width: w, height: h } of arena.pits) {
+    ctx.save();
+    ctx.translate(x, y);
+    polygon(ctx, [4, 5, w - 4, 5, w - 24, 28, 24, 28],
+      gradient(ctx, 0, 5, 0, 28, "#853837", "#271322", "#0b0814"));
+    for (let dx = 17; dx < w - 10; dx += 19) {
+      line(ctx, [dx, 6, dx + (w / 2 - dx) * .28, 28], "#120c17", 7);
+      line(ctx, [dx - 1, 7, dx + 3, 7], "#ff995a", 3);
+    }
+    for (const side of [-1, 1]) {
+      const edge = side < 0 ? 4 : w - 4;
+      const inset = edge - side * 20;
+      polygon(ctx, [edge, 5, inset, 28, inset, h - 25, edge, h - 6],
+        gradient(ctx, edge, 0, inset, 0, "#57252d", "#100b19"));
+      for (let dy = 28; dy < h; dy += 31) {
+        line(ctx, [edge, dy, inset, 24 + dy * .73], "#100e1a", 5);
+        line(ctx, [edge, dy + 2, edge - side * 6, dy + 4], "#ff653e", 2);
+      }
+    }
+    ctx.restore();
+  }
+  return ctx.canvas;
+}
+
 export function preloadArena(scene: Phaser.Scene, arena: ArenaLayout): void {
   if (arena.id === "rift") scene.load.image(riftTexture, "./arena-rift-v2.png");
 }
 
 export function installArenaBackdrop(scene: Phaser.Scene, arena: ArenaLayout): void {
   if (arena.id === "rift" && scene.textures.exists(riftTexture)) {
-    // The PNG includes fixed walls, pits and turbines. Combat objects stay live.
-    scene.add.image(0, 0, riftTexture).setOrigin(0).setDisplaySize(arena.width, arena.height).setDepth(-10);
+    const key = "raised-rift";
+    const source = scene.textures.get(riftTexture).getSourceImage();
+    if (!scene.textures.exists(key) && (source instanceof HTMLImageElement || source instanceof HTMLCanvasElement)) {
+      scene.textures.addCanvas(key, raisedRift(source, arena));
+    }
+    scene.add.image(0, 0, scene.textures.exists(key) ? key : riftTexture).setOrigin(0).setDisplaySize(arena.width, arena.height).setDepth(-10);
     return;
   }
   const key = "arena-" + arena.id;
