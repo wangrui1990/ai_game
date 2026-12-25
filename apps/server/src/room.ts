@@ -3,12 +3,12 @@ import { Room, Client } from "@colyseus/core";
 import { Schema, MapSchema, ArraySchema, type } from "@colyseus/schema";
 import {
   BattleSimulation,
-  MATCH_PLAYERS,
-  isHeroId,
+  type MatchMode,
+  DEFAULT_HERO,
   PROTOCOL_VERSION,
   type BattleSnapshot,
-  type HeroId,
   type PlayerInput,
+  type RoundChoice,
   type TeamId
 } from "@ai-game/shared";
 
@@ -29,8 +29,8 @@ class BattleState extends Schema {
 }
 
 interface JoinOptions {
+  mode?: MatchMode;
   name?: string;
-  hero?: HeroId;
 }
 
 const configuredMaxRooms = Number(process.env.MAX_ROOMS ?? 100);
@@ -39,16 +39,17 @@ let activeRoomCount = 0;
 const activeRoomCodes = new Set<string>();
 
 export class BattleRoom extends Room<{ state: BattleState }> {
-  maxClients = MATCH_PLAYERS;
   patchRate = 50;
   autoDispose = false;
-  private readonly simulation = new BattleSimulation();
+  private simulation!: BattleSimulation;
   private lastBroadcast = 0;
   private roomCounted = false;
   private emptySince = 0;
   private roomCode = "";
 
-  onCreate(): void {
+  onCreate(options: JoinOptions = {}): void {
+    this.simulation = new BattleSimulation(options.mode === "2v2" || options.mode === "5v5" ? options.mode : undefined);
+    this.maxClients = this.simulation.capacity;
     if (activeRoomCount >= MAX_ROOMS) throw new Error("Room capacity reached");
     activeRoomCount += 1;
     this.roomCounted = true;
@@ -69,10 +70,10 @@ export class BattleRoom extends Room<{ state: BattleState }> {
     this.state.roomCode = this.roomCode;
     this.setSimulationInterval((deltaTime) => {
       const now = Date.now();
-      const countingDown = this.simulation.phase === "countdown";
+      const starting = this.simulation.phase === "heroSelect";
       this.simulation.tick(now, deltaTime / 1000);
       // Colyseus locks a full room automatically. Keep it locked after kickoff.
-      if (countingDown && this.simulation.phase === "round") void this.lock();
+      if (starting && this.simulation.phase === "round") void this.lock();
       this.syncState(now);
     }, 1000 / 30);
 
@@ -80,10 +81,9 @@ export class BattleRoom extends Room<{ state: BattleState }> {
       if (!payload || typeof payload !== "object" || payload.protocolVersion !== PROTOCOL_VERSION) return;
       this.simulation.setInput(client.sessionId, payload);
     });
-    this.onMessage("hero", (client, hero: HeroId) => {
-      const player = this.simulation.players.get(client.sessionId);
-      if (!player || !this.simulation.changeHero(client.sessionId, hero)) return;
-      this.syncState(Date.now());
+    this.onMessage("round-choice", (client, choice: RoundChoice) => {
+      const now = Date.now();
+      if (this.simulation.setRoundChoice(client.sessionId, choice, now)) this.syncState(now);
     });
     this.onMessage("fill-bots", client => {
       if (this.hasReachedMaxClients() || !this.simulation.fillWithBots(client.sessionId)) return;
@@ -99,12 +99,11 @@ export class BattleRoom extends Room<{ state: BattleState }> {
     const blueCount = [...this.simulation.players.values()].filter(player => player.team === 0).length;
     const redCount = [...this.simulation.players.values()].filter(player => player.team === 1).length;
     const team: TeamId = blueCount <= redCount ? 0 : 1;
-    const hero: HeroId = isHeroId(options.hero) ? options.hero : "assault";
     this.simulation.addPlayer({
       id: client.sessionId,
       name: sanitizeName(options.name),
       team,
-      hero,
+      hero: DEFAULT_HERO,
       bot: false,
       connected: true
     });

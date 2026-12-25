@@ -1,0 +1,173 @@
+#round-outcome {
+  --result: #eaf7ff;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: transparent;
+  color: #f7fbff;
+  user-select: none;
+}
+#round-outcome::backdrop {
+  background: radial-gradient(ellipse at center, #071321a6, #020812eb 86%);
+}
+#round-outcome[data-outcome="win"] { --result: #ffe3a0; }
+#round-outcome[data-outcome="loss"] { --result: #ff958b; }
+#round-outcome[data-outcome="draw"] { --result: #e6edf5; }
+.outcome-stripe {
+  position: absolute;
+  left: -8vw;
+  right: -8vw;
+  top: 50%;
+  height: clamp(180px, 31vh, 300px);
+  transform: translateY(-50%) skewY(-2deg) scaleX(.2);
+  opacity: 0;
+  background:
+    repeating-linear-gradient(112deg, transparent 0 58px, #ffffff09 59px 60px),
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--result) 18%, #142c43) 24%, #11253be8 50%, color-mix(in srgb, var(--result) 18%, #142c43) 76%, transparent);
+  border-block: 1px solid color-mix(in srgb, var(--result) 38%, transparent);
+  box-shadow: 0 0 65px color-mix(in srgb, var(--result) 18%, transparent);
+}
+.outcome-content {
+  position: absolute;
+  inset: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: clamp(12px, 2vh, 24px);
+  text-align: center;
+}
+#outcome-round {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  opacity: 0;
+  color: #bdd0e2;
+  font: 750 clamp(12px, 1.35vw, 18px)/1 var(--display);
+  letter-spacing: .18em;
+}
+#outcome-round::before, #outcome-round::after {
+  content: "";
+  width: clamp(20px, 5vw, 64px);
+  height: 1px;
+  background: color-mix(in srgb, var(--result) 50%, transparent);
+}
+#outcome-title {
+  margin: 0;
+  opacity: 0;
+  transform: scale(1.28);
+  color: var(--result);
+  font: 800 clamp(46px, 8vw, 112px)/1.1 var(--display);
+  letter-spacing: .1em;
+  text-indent: .1em;
+  text-shadow: 0 0 32px color-mix(in srgb, var(--result) 36%, transparent), 0 5px 24px #000b;
+  outline: none;
+}
+.outcome-scores {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(12px, 4vw, 52px);
+  width: min(510px, 90vw);
+  opacity: 0;
+}
+.outcome-side {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  color: #77e4ff;
+}
+.outcome-side[data-team="1"] { color: #ff968b; }
+.outcome-team {
+  font: 700 clamp(12px, 1.5vw, 18px)/1 var(--display);
+  letter-spacing: .12em;
+}
+#round-outcome[data-team="0"] [data-team="0"] .outcome-team::after,
+#round-outcome[data-team="1"] [data-team="1"] .outcome-team::after {
+  content: "我方";
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 3px 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: .67em;
+}
+.outcome-value {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(74px, 9vw, 118px);
+  height: clamp(62px, 8vw, 104px);
+  overflow: hidden;
+  font: 800 clamp(58px, 8vw, 106px)/1 var(--display);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 5px 14px #0007;
+}
+.outcome-value > * { grid-area: 1 / 1; }
+.outcome-after { opacity: 0; transform: translateY(72%); }
+.outcome-side:not(.scored) .outcome-before { display: none; }
+.outcome-side:not(.scored) .outcome-after { opacity: 1; transform: none; }
+.outcome-point {
+  position: absolute;
+  left: calc(50% + 48px);
+  top: 52%;
+  opacity: 0;
+  color: #fff;
+  font: 800 clamp(16px, 2vw, 24px)/1 var(--display);
+  text-shadow: 0 0 12px currentColor;
+}
+.outcome-side:not(.scored) .outcome-point { display: none; }
+.outcome-vs { color: #7890a6; font: 750 clamp(14px, 2vw, 22px)/1 var(--display); letter-spacing: .12em; }
+
+#round-outcome[open] {
+  .outcome-stripe { animation-name: outcome-stripe; }
+  #outcome-round, .outcome-scores { animation-name: outcome-copy; }
+  #outcome-title { animation-name: outcome-title; }
+  .scored .outcome-before { animation-name: score-before; }
+  .scored .outcome-after { animation-name: score-after; }
+  .scored .outcome-point { animation-name: score-point; }
+  .outcome-stripe, #outcome-round, #outcome-title, .outcome-scores, .scored .outcome-value > *, .scored .outcome-point {
+    animation-duration: var(--outcome-duration);
+    animation-delay: var(--outcome-delay);
+    animation-timing-function: ease-out;
+    animation-fill-mode: both;
+  }
+}
+
+@keyframes outcome-stripe {
+  0% { opacity: 0; transform: translateY(-50%) skewY(-2deg) scaleX(.18); }
+  18%, 82% { opacity: 1; transform: translateY(-50%) skewY(-2deg) scaleX(1); }
+  100% { opacity: 0; transform: translateY(-50%) skewY(-2deg) scaleX(1.08); }
+}
+@keyframes outcome-copy { 0%, 8% { opacity: 0; transform: translateY(18px); } 24%, 84% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-8px); } }
+@keyframes outcome-title { 0% { opacity: 0; transform: scale(1.18); } 20% { opacity: 1; transform: scale(.97); } 31%, 82% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.04); } }
+@keyframes score-before { 0%, 39% { opacity: 1; transform: none; } 58%, 100% { opacity: 0; transform: translateY(-78%); } }
+@keyframes score-after { 0%, 39% { opacity: 0; transform: translateY(78%); } 61%, 100% { opacity: 1; transform: none; } }
+@keyframes score-point { 0%, 42% { opacity: 0; transform: translate(-8px, 8px) scale(.7); } 58%, 82% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-8px); } }
+
+@media (max-width: 600px) {
+  .outcome-point { left: calc(50% + 34px); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .outcome-content { gap: 8px; }
+  .outcome-stripe { height: 76vh; }
+  #outcome-title { font-size: clamp(44px, 12vh, 72px); }
+  .outcome-value { height: 58px; font-size: 58px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #round-outcome .outcome-stripe, #round-outcome #outcome-round, #round-outcome #outcome-title, #round-outcome .outcome-scores { animation: none !important; opacity: 1; transform: none; }
+  #round-outcome .outcome-stripe { transform: translateY(-50%) skewY(-2deg); }
+  #round-outcome .outcome-before { display: none !important; }
+  #round-outcome .outcome-after { animation: none !important; opacity: 1 !important; transform: none !important; }
+  #round-outcome .outcome-point { display: none; }
+}

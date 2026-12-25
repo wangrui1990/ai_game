@@ -1,6 +1,6 @@
 import { createGameClient, type AuthSession, type GameClientConfig, type ScoreRunToken } from "@iuiu-game/sdk";
 import { createGameUIController, mountGameOverlay, type GameOverlayController } from "@iuiu-game/ui";
-import { isHeroId, MATCH_WINS, type BattleSnapshot, type BotDifficulty, type HeroId } from "@ai-game/shared";
+import { MATCH_WINS, type BattleSnapshot, type BotDifficulty } from "@ai-game/shared";
 
 declare const __IUIU_PUBLIC__: GameClientConfig;
 declare global {
@@ -9,7 +9,7 @@ declare global {
   }
 }
 
-type Settings = { hero: HeroId; difficulty: BotDifficulty; name: string };
+type Settings = { difficulty: BotDifficulty };
 let overlay: GameOverlayController | undefined;
 
 async function connect() {
@@ -39,63 +39,32 @@ async function connect() {
 
 export const platform = connect();
 
-export function enableInvites(roomCode: string) {
-  const root = document.querySelector<HTMLElement>("#invite-friends")!;
-  const load = document.querySelector<HTMLButtonElement>("#load-friends")!;
-  const target = document.querySelector<HTMLSelectElement>("#invite-target")!;
-  const send = document.querySelector<HTMLButtonElement>("#send-invite")!;
-  const status = document.querySelector<HTMLElement>("#invite-feedback")!;
-  root.hidden = false;
-  load.onclick = async () => {
-    load.disabled = true;
-    try {
-      const friends = await (await platform).friends.list();
-      target.replaceChildren(...friends.map(friend => new Option(friend.displayName, friend.playerId)));
-      send.hidden = target.hidden = !friends.length;
-      status.textContent = friends.length ? "" : "先在社交面板添加好友，再发送邀请。";
-      if (friends.length) load.textContent = "刷新";
-    } catch {
-      status.textContent = "暂时无法加载好友，请稍后重试。";
-    } finally { load.disabled = false; }
-  };
-  send.onclick = async () => {
-    if (!target.value) return;
-    send.disabled = true;
-    try {
-      const result = await (await platform).push.notifyFriend(target.value, {
-        roomCode, message: `来灰盒战场一起组队，房间码 ${roomCode}`
-      });
-      status.textContent = result.delivered ? "已发送房间邀请" : "好友未收到通知，可直接分享房间码。";
-    } catch {
-      status.textContent = "发送失败，请检查好友关系或分享房间码。";
-    } finally { send.disabled = false; }
-  };
-}
-
-export async function restoreSettings(apply: (settings: Settings | null, profileName?: string) => void) {
+export async function restoreSettings(): Promise<BotDifficulty | undefined> {
   const game = await platform;
-  const { player } = await game.auth.ensureSession();
   const { data } = await game.storage.get<Settings>("arena");
-  const valid = data && isHeroId(data.hero) && typeof data.name === "string" &&
-    ["easy", "normal", "hard"].includes(data.difficulty);
-  apply(valid ? data : null, player.displayName);
+  const difficulty = data?.difficulty;
+  if (difficulty === "easy" || difficulty === "normal" || difficulty === "hard") return difficulty;
 }
 
-export async function saveSettings(settings: Settings) {
+export async function saveSettings(difficulty: BotDifficulty): Promise<void> {
   const game = await platform;
-  await game.storage.set("arena", settings);
+  await game.storage.patch("arena", { difficulty });
 }
 
 let run: Promise<ScoreRunToken | null> | undefined;
 let submitted = false;
 
+export function resetScoreMatch(): void {
+  run = undefined;
+  submitted = false;
+}
+
 export function scoreMatch(snapshot: BattleSnapshot, playerId: string, notice: (message: string) => void): void {
   if (snapshot.phase === "lobby") {
-    run = undefined;
-    submitted = false;
+    resetScoreMatch();
     return;
   }
-  if (!run && (snapshot.phase === "countdown" || snapshot.phase === "round")) {
+  if (!run && snapshot.phase === "round") {
     run = platform.then(game => game.leaderboards.startRun("global")).catch(() => null);
   }
   if (snapshot.phase !== "matchEnd" || submitted || !run) return;

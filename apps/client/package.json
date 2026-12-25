@@ -6,7 +6,7 @@
   "dependencies": {
     "@ai-game/shared": "0.1.0",
     "@colyseus/sdk": "0.18.10",
-    "@iuiu-game/sdk": "^0.1.2",
+    "@iuiu-game/sdk": "^0.1.4",
     "@iuiu-game/ui": "^0.1.4",
     "phaser": "4.2.1"
   }

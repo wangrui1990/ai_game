@@ -1,0 +1,219 @@
+/* Keep the same skill buttons mounted for the duration of a gesture. */
+.skill-slot { text-align: left; font: inherit; appearance: none; }
+.skill-slot:disabled { opacity: 1; }
+.touch-guide, #touch-controls { display: none; }
+.touch-layout {
+  --edge-l: max(14px, env(safe-area-inset-left));
+  --edge-r: max(14px, env(safe-area-inset-right));
+  --edge-b: max(12px, env(safe-area-inset-bottom));
+  --edge-t: max(9px, env(safe-area-inset-top));
+  --pad: clamp(98px, min(32dvh, 17vw), 150px);
+  --skill: clamp(54px, min(16dvh, 9.5vw), 78px);
+  --pad-y: calc(var(--edge-b) + clamp(14px, 4vh, 28px));
+}
+.touch-layout body, .touch-layout #app { height: 100dvh; min-height: 0; }
+.touch-layout #app:has(#lobby[hidden]) { background: radial-gradient(ellipse at center, #22405a, #0a1524 76%); }
+.touch-layout:has(#lobby[hidden]) body { background: #0a1524; }
+.touch-layout #game-root canvas { touch-action: none; max-height: 100dvh; cursor: default; }
+.touch-layout #hud, .touch-layout #game-root {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-layout button, .touch-layout select { touch-action: manipulation; }
+.touch-layout input, .touch-layout select { font-size: 16px; }
+.touch-layout .touch-guide { display: block; margin: 9px 0 12px; font-size: 12px; line-height: 1.65; color: #446473; }
+.touch-layout .panel { max-height: calc(100dvh - 24px); overscroll-behavior: contain; }
+.touch-layout #practice-dialog, .touch-layout #fill-dialog { overflow-y: auto; overscroll-behavior: contain; }
+.touch-layout #controls-hint { display: none; }
+.touch-layout #touch-controls { display: block; }
+.stick {
+  --tint: 105 231 255;
+  position: absolute;
+  z-index: 8;
+  pointer-events: auto;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  bottom: var(--pad-y);
+  width: var(--pad);
+  height: var(--pad);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--tint) / .12) 0 32%, #07182966 33% 58%, rgb(var(--tint) / .14) 60%, #0b213670 62%);
+  box-shadow: inset 0 0 0 1.5px rgb(var(--tint) / .65), inset 0 0 16px #15253670, 0 3px 12px #0003;
+}
+#move-stick { left: calc(var(--edge-l) + 1.7vw); }
+#fire-stick { --tint: 255 188 124; right: calc(var(--edge-r) + 1.7vw); }
+.stick::before {
+  content: ""; position: absolute; inset: 6%; border-radius: 50%;
+  border: 1px dashed rgb(var(--tint) / .5);
+}
+.stick-knob {
+  width: 43%; aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%;
+  border: 2px solid rgb(var(--tint) / .9);
+  background: radial-gradient(ellipse at 50% 0, rgb(var(--tint) / .42), #0e253be0 80%);
+  box-shadow: 0 0 12px rgb(var(--tint) / .32), 0 4px 8px #09182a70;
+  transform: translate(var(--dx, 0px), var(--dy, 0px));
+  transition: transform .1s ease-out;
+}
+.stick-knob svg { width: 66%; fill: none; stroke: #fff; stroke-width: 2.3; stroke-linejoin: round; stroke-linecap: round; }
+.stick span {
+  position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 2px;
+  color: #fff; font-size: 10px; font-weight: 650; letter-spacing: 1px; white-space: nowrap; text-shadow: 0 1px 4px #000;
+}
+.stick.pressed { box-shadow: inset 0 0 0 2px rgb(var(--tint)), inset 0 0 25px rgb(var(--tint) / .21); }
+.stick.pressed .stick-knob { transition: none; background: rgb(var(--tint) / .62); }
+#cast-hint {
+  position: absolute; bottom: calc(var(--pad-y) + var(--skill) + 6px); left: 50%; transform: translateX(-50%);
+  padding: 5px 12px; border-radius: 18px; color: #e4faff; background: #0e2033dc; font-size: 11px; white-space: nowrap;
+}
+
+.touch-layout #skill-bar {
+  left: auto; right: calc(var(--edge-r) + 1.7vw + var(--pad) + 17px);
+  bottom: var(--pad-y); width: auto; transform: none; gap: clamp(6px, 1.1vw, 12px);
+  grid-template-columns: repeat(3, var(--skill)); align-items: center;
+}
+.touch-layout .skill-slot {
+  pointer-events: auto; touch-action: none; display: grid; align-content: center; justify-items: center;
+  width: var(--skill); height: var(--skill); border-radius: 29%; padding: 0; min-height: 0;
+  background-color: #132539; box-shadow: 0 2px 10px #03182b5c; text-align: center;
+}
+.touch-layout .skill-slot.ready { border: 1.5px solid var(--skill-color); }
+.touch-layout .skill-slot.ultimate-slot.ready { border-color: #ffc282; box-shadow: 0 0 12px #ff975336; }
+.touch-layout .skill-slot.pressed { border: 2px solid #fff; box-shadow: 0 0 15px #b7e5ff73; }
+.touch-layout .skill-slot.cancelled { background: #6a293c; border-color: #ff907f; }
+.touch-layout .skill-top { height: calc(var(--skill) * .48); justify-content: center; }
+.touch-layout .skill-glyph { display: block; width: calc(var(--skill) * .44); height: calc(var(--skill) * .44); }
+.touch-layout .skill-top kbd, .touch-layout .skill-countdown, .touch-layout .skill-slot > small,
+.touch-layout .skill-status-dot, .touch-layout .skill-slot.cooling .skill-glyph { display: none; }
+.touch-layout .skill-slot.cooling .skill-countdown { display: block; font-size: clamp(15px, 2.2vw, 21px); }
+.touch-layout .skill-name { font-size: clamp(10px, 1.4vw, 12px); margin: 0; line-height: 1.35; }
+.touch-layout .skill-slot.locked .skill-name { color: #96acb8; }
+.touch-layout .ultimate-slot .skill-shade { inset: auto 14% 6%; height: 4px; }
+.touch-layout .ultimate-slot .skill-top { height: calc(var(--skill) * .43); }
+.touch-layout .ultimate-slot .skill-name { margin-bottom: 6px; }
+.touch-layout .ultimate-slot.charging .skill-glyph { display: none; }
+.touch-layout .ultimate-slot.charging .skill-countdown { display: block; font-size: calc(var(--skill) * .31); }
+.touch-layout .ultimate-slot.ready .skill-name { color: #fff3c8; }
+.touch-layout .skill-slot.active .skill-name { font-size: 0; }
+.touch-layout .skill-slot.active .skill-name::after { content: "再次释放"; font-size: 10px; color: #ffe4aa; }
+.touch-layout #skill-bar[data-hero="assault"] .skill-slot.active .skill-name::after { content: "返回"; }
+.touch-layout #skill-bar[data-hero="tank"] .skill-slot.active .skill-name::after { content: "收盾"; }
+.touch-layout .skill-slot[data-charges]::after {
+  content: attr(data-charges); position: absolute; right: 5px; top: 3px; font: bold 11px var(--display);
+  color: #c9faff; z-index: 2;
+}
+.touch-layout #hud:has(#touch-controls[hidden]) #skill-bar { display: none; }
+.touch-layout #hud .player-card {
+  left: var(--edge-l); top: var(--edge-t); bottom: auto; width: clamp(118px, 18vw, 185px);
+  min-height: 0; padding: 8px 10px; border-radius: 10px;
+}
+.touch-layout .pilot-portrait, .touch-layout .pilot-topline small, .touch-layout .team-led,
+.touch-layout .vital-copy > span { display: none; }
+.touch-layout .pilot-vitals { display: grid; align-items: center; grid-template-columns: 1fr auto; }
+.touch-layout .vital-copy { margin: 0; }
+.touch-layout .vital-copy b { font-size: 18px; }
+.touch-layout .pilot-topline > span { font-size: 12px; }
+.touch-layout .hp-meter, .touch-layout .shield-copy { grid-column: 1 / -1; margin-top: 4px; }
+.touch-layout #hud .hud-cluster { top: var(--edge-t); left: 50%; transform: translateX(-50%); }
+.touch-layout #hud .scoreboard-card { min-width: 0; padding: 5px 12px; gap: 12px; border-radius: 9px; }
+.touch-layout #hud .score-team { gap: 8px; }
+.touch-layout #hud .score-team small { display: none; }
+.touch-layout #hud .score-team strong { font-size: 21px; }
+.touch-layout #hud .score-team i b { width: 6px; }
+.touch-layout #hud .round-card { padding: 3px 10px; min-height: 22px; gap: 7px; }
+.touch-layout #hud #incoming-damage { top: calc(var(--edge-t) + 60px); padding: 3px 8px; gap: 5px; white-space: nowrap; }
+.touch-layout #hud #incoming-damage b, .touch-layout .damage-bearing { font-size: 16px; }
+.touch-layout #hud #combat-status { bottom: var(--edge-b); right: auto; left: 50%; transform: translateX(-50%); padding: 3px 8px; }
+.touch-layout #hud:has(#cast-hint:not([hidden])) #combat-status { display: none; }
+.touch-layout #hud #kill-feed { top: max(60px, calc(var(--edge-t) + 50px)); right: var(--edge-r); width: min(31vw, 330px); }
+.touch-layout #hud #room-status { top: var(--edge-t); left: var(--edge-l); max-height: calc(100dvh - var(--edge-t) - var(--edge-b)); overflow-y: auto; }
+.touch-layout #hud .event-log {
+  display: block; left: 50%; right: auto; bottom: calc(var(--pad-y) + var(--skill) + 6px);
+  width: max-content; max-width: 65vw; text-align: center; transform: translateX(-50%); font-size: 11px;
+}
+.touch-layout .event-log > div:first-child {
+  border-radius: 10px; padding: 2px 9px; background: #0e2033dc; color: #e3f4fa;
+  animation: feed-out .3s 1.8s forwards;
+}
+.touch-layout .event-log > div:not(:first-child), .touch-layout #hud:has(#cast-hint:not([hidden])) .event-log { display: none; }
+.touch-layout #room-status button { min-height: 34px; }
+
+@media (orientation: portrait) {
+  .touch-layout { --pad: clamp(100px, 30vw, 156px); --skill: clamp(55px, 16vw, 78px); }
+  .touch-layout #skill-bar {
+    left: auto; right: calc(var(--edge-r) + 2vw);
+    bottom: calc(var(--pad-y) + var(--pad) + 18px); gap: 10px;
+  }
+  .touch-layout #cast-hint { bottom: calc(var(--pad-y) + var(--pad) + var(--skill) + 26px); }
+  .touch-layout #hud .hud-cluster, .touch-layout #hud .player-card { top: calc(var(--edge-t) + 54px); }
+  .touch-layout #hud #incoming-damage { top: max(121px, calc(var(--edge-t) + 114px)); }
+  .touch-layout #hud #kill-feed { top: max(153px, calc(var(--edge-t) + 146px)); width: min(300px, 86vw); }
+  .touch-layout #hud #room-status { top: calc(var(--edge-t) + 127px); width: calc(100vw - var(--edge-l) - var(--edge-r)); max-height: calc(100dvh - var(--edge-t) - 127px - var(--edge-b)); }
+  .touch-layout #hud #death-recap { top: auto; bottom: max(78px, env(safe-area-inset-bottom) + 62px); }
+  .touch-layout #hud #combat-status { bottom: calc(var(--pad-y) + var(--pad) + var(--skill) + 28px); max-width: 86vw; }
+  .touch-layout #hud .event-log { bottom: var(--edge-b); max-width: 48vw; }
+}
+@media (orientation: portrait) and (max-width: 680px) {
+  .touch-layout #game-root {
+    top: calc(var(--edge-t) + 114px);
+    bottom: min(40dvh, calc(var(--pad-y) + var(--pad) + var(--skill) + 24px));
+  }
+  .touch-layout .touch-guide { margin: 0; }
+  .touch-layout .section-caption, .touch-layout .actions { margin-top: 10px; }
+  .touch-layout #hud .hud-cluster { left: auto; right: var(--edge-r); transform: none; }
+  .touch-layout #hud:has(#room-status:not([hidden])) .hud-cluster { left: 50%; right: auto; transform: translateX(-50%); }
+  .touch-layout #hud .score-team i b { width: 3px; }
+}
+@media (orientation: portrait) and (max-width: 680px) and (max-height: 692px) {
+  .touch-layout .section-caption { display: none; }
+  .touch-layout .touch-guide { margin-bottom: 8px; }
+  .touch-layout .actions button { min-height: 40px; }
+}
+/* The hosted game's social toolbar occupies the top right of the frame. */
+@media (orientation: landscape) and (max-width: 940px) {
+  .touch-layout #hud .hud-cluster { left: min(50vw, 100vw - 454px); }
+  .touch-layout #hud:has(#room-status:not([hidden])) .hud-cluster { top: 62px; left: 55%; }
+}
+@media (orientation: landscape) and (max-width: 710px) {
+  .touch-layout #hud .hud-cluster { left: calc(var(--edge-l) + 130px); transform: none; }
+  .touch-layout #hud .score-team i b { width: 3px; }
+  .touch-layout #hud:has(#room-status:not([hidden])) .hud-cluster { transform: translateX(-50%); }
+}
+@media (orientation: landscape) and (max-width: 640px) {
+  .touch-layout #hud .hud-cluster { top: 62px; left: var(--edge-l); }
+  .touch-layout #hud .score-team i { display: none; }
+}
+@media (orientation: landscape) and (max-height: 550px) {
+  .touch-layout #practice-dialog, .touch-layout #fill-dialog { padding: 12px 19px; }
+  .touch-layout #close-practice { left: 14px; right: auto; top: 13px; }
+  .touch-layout #practice-dialog .section-kicker { display: none; }
+  .touch-layout #practice-title { font-size: 20px; padding-left: 42px; }
+  .touch-layout #practice-hint { margin-bottom: 9px; }
+  .touch-layout .difficulty-options { gap: 6px; }
+  .touch-layout .difficulty-option { padding: 8px 12px; }
+  .touch-layout #hud #death-recap { top: auto; left: 12px; bottom: max(78px, env(safe-area-inset-bottom) + 62px); transform: none; padding: 10px 14px; max-height: 42vh; overflow-y: auto; pointer-events: none; width: min(310px, 48vw); }
+  .touch-layout #hud #death-recap strong { font-size: 17px; }
+  .touch-layout #hud #death-recap > span { margin: 3px 0 6px; }
+  .touch-layout #hud #death-recap > div { margin-top: 4px; padding-top: 4px; }
+  .touch-layout #hud #death-recap .recap-copy strong { font-size: 17px; }
+  .touch-layout #hud #room-status { width: min(245px, 33vw); padding: 10px; }
+  .touch-layout #hud .feed-player { padding-inline: 2px; gap: 3px; height: 22px; }
+  .touch-layout #hud .feed-player i { width: 22px; background-size: 30px auto; }
+  .touch-layout #hud .feed-player b { font-size: 10px; }
+  .touch-layout #hud .feed-cause { padding: 0 7px; gap: 2px; }
+  .touch-layout #hud .feed-cause svg { width: 19px; }
+  .touch-layout #hud .feed-cause b { display: none; }
+}
+@media (orientation: landscape) and (max-height: 365px) {
+  .touch-layout #practice-title { margin: 0 0 4px; }
+  .touch-layout .difficulty-option { padding: 5px 10px; }
+  .touch-layout .difficulty-option small { margin-top: 1px; }
+  .touch-layout #close-practice { top: 7px; }
+}
+@media (orientation: landscape) and (max-height: 285px) {
+  .touch-layout .difficulty-option small, .touch-layout #practice-hint { display: none; }
+  .touch-layout .difficulty-meter { height: 30px; padding-bottom: 6px; }
+  .touch-layout #practice-title { margin-bottom: 10px; }
+}

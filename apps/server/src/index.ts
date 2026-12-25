@@ -33,7 +33,7 @@ const gameServer = new Server({
     });
   }
 });
-gameServer.define("battle_room", BattleRoom).sortBy({ clients: -1 });
+gameServer.define("battle_room", BattleRoom).filterBy(["mode"]).sortBy({ clients: -1 });
 
 gameServer.onShutdown(() => {
   logger.info("Greybox Arena server shutting down");

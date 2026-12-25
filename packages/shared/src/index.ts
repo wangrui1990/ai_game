@@ -1,24 +1,54 @@
-export const PROTOCOL_VERSION = 5;
-export const MATCH_PLAYERS = 4;
-export const BOT_FILL_WAIT_MS = 30_000;
+import { Navigation } from "./navigation.js";
+import { ARENAS, MODES, HEALTH_PACKS, isPit, type ArenaLayout, type MapRect, type MatchMode } from "./arenas.js";
+export * from "./arenas.js";
+
+export const PROTOCOL_VERSION = 17;
+export const DEFAULT_HERO: HeroId = "assault";
+export const DEFAULT_MATCH_MODE: MatchMode = "5v5";
+export const BOT_FILL_WAIT_MS = 60_000;
 export const TICK_RATE = 30;
 export const SNAPSHOT_RATE = 15;
-export const WORLD_WIDTH = 1600;
-export const WORLD_HEIGHT = 900;
 export const VISION_RANGE = 900;
 export const ROUND_DURATION_MS = 90_000;
+export const ROUND_OUTCOME_MS = 1_450;
+// Between rounds, this window starts after the outcome animation.
+export const INTERMISSION_MS = 15_000;
 export const MATCH_WINS = 5;
 export const TANK_SHOCKWAVE_FORWARD_DOT = 0.6;
+export const ULTIMATE_ENERGY = {
+  max: 100, perSecond: 2.5, damage: 0.8, shield: 0.35, healing: 0.65, skillHit: 12
+} as const;
 
-export type HeroId = "assault" | "tank" | "disruptor" | "anchor";
+// 5v5 has several more simultaneous damage sources than 2v2. Keep the
+// smaller mode's time-to-kill intact while giving a focused player enough
+// time to retreat, use a defensive skill, or receive support.
+const MODE_BALANCE = {
+  "2v2": { hpScale: 1, damageScale: 1, healingScale: 1, supportCooldownScale: 1 },
+  "5v5": { hpScale: 1.28, damageScale: 0.62, healingScale: 1.6, supportCooldownScale: 0.75 }
+} as const satisfies Record<MatchMode, {
+  hpScale: number;
+  damageScale: number;
+  healingScale: number;
+  supportCooldownScale: number;
+}>;
+
+const FOCUS_FIRE_WINDOW_MS = 1000;
+const FOCUS_FIRE_FALLOFF = 0.75;
+
+export const HERO_IDS = ["assault", "tank", "disruptor", "anchor", "medic", "escort", "jammer", "siege"] as const;
+export type HeroId = typeof HERO_IDS[number];
 export type BotDifficulty = "easy" | "normal" | "hard";
 export type TeamId = 0 | 1;
 export type MatchPhase =
   | "lobby"
-  | "countdown"
+  | "heroSelect"
   | "round"
   | "roundEnd"
   | "matchEnd";
+
+export function isPickingHeroes(phase: MatchPhase): boolean {
+  return phase === "heroSelect" || phase === "roundEnd";
+}
 
 export interface Vec2 {
   x: number;
@@ -51,24 +81,53 @@ export interface PlayerSnapshot {
   maxHp: number;
   alive: boolean;
   shield: number;
+  guard: number;
+  guardUntil: number;
+  healingReducedUntil: number;
   revealedUntil: number;
   abilityCooldownUntil: number;
   tacticalCooldownUntil: number;
   abilityCharges: number;
   shieldUntil: number;
   slowUntil: number;
-  ultimateUsed: boolean;
+  ultimateEnergy: number;
   ultimateUntil: number;
   connected: boolean;
+  roundReady?: boolean;
   lastInputSeq: number;
 }
 
+export function canUseUltimate(player: PlayerSnapshot): boolean {
+  return player.alive && player.ultimateEnergy >= ULTIMATE_ENERGY.max;
+}
+
+export interface RoundChoice {
+  roundEndsAt: number;
+  hero: HeroId;
+  ready: boolean;
+}
+
+export interface MatchResult {
+  durationMs: number;
+  roundWinners: TeamId[];
+  players: (Pick<SimulationPlayer, "id" | "name" | "hero" | "team" | "bot"> & {
+    kills: number;
+    deaths: number;
+    damage: number;
+  })[];
+}
+
 export interface BattleSnapshot {
+  mode: MatchMode;
+  packReadyAt: number[];
   phase: MatchPhase;
+  result?: MatchResult;
+  roundWinner?: TeamId | null;
+  roundOutcomeEndsAt?: number;
+  roundReady?: { count: number; total: number };
   botFillAt?: number;
   round: number;
   scores: [number, number];
-  countdownEndsAt: number;
   roundEndsAt: number;
   serverTime: number;
   players: PlayerSnapshot[];
@@ -78,7 +137,7 @@ export interface BattleSnapshot {
 }
 
 export interface RoomOptions {
-  roomId?: string;
+  mode?: MatchMode;
   name?: string;
 }
 
@@ -99,7 +158,8 @@ export interface BattleEvent {
 
 export interface ActiveEffect {
   id: string;
-  kind: "stasis" | "shot" | "dash" | "shockwave" | "scan" | "reveal" | "hook" | "bolt" | "bomb" | "blast" | "bullet" | "pellet" | "slug";
+  kind: "stasis" | "shot" | "dash" | "shockwave" | "scan" | "reveal" | "hook" | "bolt" | "bomb" | "blast" | "bullet" | "pellet" | "slug" | "debris" | "jamDart" | "repair" | "purge" | "guard" | "surge" | "mortar";
+  variant?: "recall" | "charge" | "repulse" | "chain" | "trap" | "artillery";
   team: TeamId;
   x: number;
   y: number;
@@ -109,6 +169,7 @@ export interface ActiveEffect {
   startedAt: number;
   expiresAt: number;
   ownerId?: string;
+  targetId?: string;
   sourceX?: number;
   sourceY?: number;
   stuck?: boolean;
@@ -116,7 +177,7 @@ export interface ActiveEffect {
 
 export interface CombatFeedback extends Vec2 {
   id: string;
-  kind: "cast" | "damage" | "block" | "impact" | "control" | "destroy";
+  kind: "cast" | "damage" | "block" | "impact" | "control" | "destroy" | "heal";
   sourceId: string;
   sourceName: string;
   sourceHero: HeroId;
@@ -131,43 +192,80 @@ export interface CombatFeedback extends Vec2 {
   startedAt: number;
   expiresAt: number;
   lethal: boolean;
+  victim?: { name: string; hero: HeroId };
 }
 
-export const WEAPON_NAMES: Record<HeroId, string> = { assault: "脉冲短枪", tank: "破阵霰弹", disruptor: "信标步枪", anchor: "铆钉" };
+export const WEAPON_NAMES: Record<HeroId, string> = {
+  assault: "脉冲短枪", tank: "破阵霰弹", disruptor: "信标步枪", anchor: "铆钉",
+  medic: "光针手枪", escort: "棱光卡宾枪", jammer: "离子步枪", siege: "热钉炮"
+};
+
+export const SKILL_NAMES: Record<HeroId, readonly [string, string, string]> = {
+  assault: ["折跃", "回身信标", "追猎爆弹"], tank: ["推进盾", "肩撞", "断路壁"],
+  disruptor: ["感应绊线", "脉冲扫描", "电子围栏"], anchor: ["磁力钩", "震退", "重力绞盘"],
+  medic: ["修复束", "净化脉冲", "修复阵"], escort: ["护航甲", "拦截幕", "共振护航"],
+  jammer: ["抑疗镖", "破盾脉冲", "静频塔"], siege: ["熔击弹", "反推滑步", "轨道齐射"]
+};
+
+// Shared by the simulation, tooltips and touch aiming.
+export const SKILL_RULES = {
+  medic: { basicHeal: 10, basicHealReach: 360, heal: 26, healReach: 400, cleanseReach: 180, stationDelay: 450, stationReach: 335, stationRadius: 115, stationHeal: 9, stationHp: 45, stationPulses: 3 },
+  escort: { basicHeal: 8, basicHealReach: 330, guard: 32, guardReach: 345, guardMs: 2200, screenDelay: 240, screenReach: 255, screenHp: 52, screenHalf: 51, screenMs: 3000, rally: 48, rallyReach: 230, rallyMs: 2850 },
+  jammer: { dartReach: 465, dartDamage: 13, inhibitMs: 2800, healScale: .4, pulseReach: 215, shieldDrain: 43, towerDelay: 450, towerReach: 345, towerRadius: 126, towerHp: 42, towerDrain: 13 },
+  siege: { reach: 430, radius: 73, warningMs: 750, damage: 30, deviceDamage: 54, retreat: 108, salvoSpread: .24, salvoReach: 465, salvoRadius: 65, salvoDamage: 22, salvoDeviceDamage: 34 }
+} as const;
+
+export function aimOffset(origin: Vec2 & { aimAngle: number }, target: Vec2): number {
+  return Math.abs(angleDelta(origin.aimAngle, Math.atan2(target.y - origin.y, target.x - origin.x)));
+}
+
+export function inSupportAim(origin: Vec2 & { aimAngle: number }, ally: Vec2, reach: number): boolean {
+  const direction = { x: Math.cos(origin.aimAngle), y: Math.sin(origin.aimAngle) };
+  return distance(origin, ally) <= reach && rayCircle(origin, direction, ally, 35) !== null;
+}
+
+export function screenEnds(screen: Vec2 & { angle: number }): [Vec2, Vec2] {
+  const dx = -Math.sin(screen.angle) * SKILL_RULES.escort.screenHalf;
+  const dy = Math.cos(screen.angle) * SKILL_RULES.escort.screenHalf;
+  return [{ x: screen.x - dx, y: screen.y - dy }, { x: screen.x + dx, y: screen.y + dy }];
+}
 
 export interface ArenaObject extends Vec2 {
   id: string;
   ownerId: string;
   team: TeamId;
-  kind: "beacon" | "trap" | "wall" | "node" | "well";
+  kind: "beacon" | "trap" | "wall" | "node" | "well" | "cover" | "gate" | "station" | "screen" | "jammer";
   hp: number;
   maxHp: number;
   angle: number;
   activeAt: number;
   expiresAt: number;
   groupId: string;
+  gateState?: "closed" | "open" | "warning";
+  gateChangesAt?: number;
+  pulseAt?: number;
+  pulseCount?: number;
 }
 
-export interface MapRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  kind: "high" | "low";
+const GATE_PHASE_MS = 4500;
+export const GATE_WARNING_MS = 1400;
+
+export function barrierFootprint(object: Pick<ArenaObject, "kind" | "x" | "y">): MapRect {
+  const width = object.kind === "gate" ? 96 : object.kind === "cover" ? 60 : 44;
+  const height = object.kind === "gate" ? 30 : object.kind === "cover" ? 42 : 44;
+  return { x: object.x - width / 2, y: object.y - height / 2, width, height, kind: "high" };
 }
 
-export const MAP_RECTS: MapRect[] = [
-  { x: 735, y: 160, width: 130, height: 150, kind: "high" },
-  { x: 735, y: 590, width: 130, height: 150, kind: "high" },
-  { x: 255, y: 335, width: 250, height: 52, kind: "high" },
-  { x: 1095, y: 513, width: 250, height: 52, kind: "high" },
-  { x: 460, y: 160, width: 160, height: 38, kind: "low" },
-  { x: 980, y: 702, width: 160, height: 38, kind: "low" },
-  { x: 565, y: 430, width: 150, height: 40, kind: "low" },
-  { x: 885, y: 430, width: 150, height: 40, kind: "low" },
-  { x: 190, y: 660, width: 170, height: 42, kind: "low" },
-  { x: 1240, y: 198, width: 170, height: 42, kind: "low" }
-];
+export function activeBarrier(object: ArenaObject, now: number): MapRect | undefined {
+  if (object.hp <= 0 || object.activeAt > now || object.expiresAt <= now) return;
+  if (object.kind === "wall" || object.kind === "cover" || (object.kind === "gate" && object.gateState === "closed")) {
+    return barrierFootprint(object);
+  }
+}
+
+function isArenaFixture(object: ArenaObject): boolean {
+  return object.kind === "cover" || object.kind === "gate";
+}
 
 export const HEROES: Record<HeroId, {
   name: string;
@@ -186,7 +284,7 @@ export const HEROES: Record<HeroId, {
   assault: {
     name: "游隼",
     hp: 90,
-    moveSpeed: 260,
+    moveSpeed: 234,
     fireCooldownMs: 125,
     damage: 10,
     projectileSpeed: 900,
@@ -200,7 +298,7 @@ export const HEROES: Record<HeroId, {
   tank: {
     name: "铁壁",
     hp: 150,
-    moveSpeed: 190,
+    moveSpeed: 171,
     fireCooldownMs: 900,
     damage: 14,
     projectileSpeed: 650,
@@ -214,7 +312,7 @@ export const HEROES: Record<HeroId, {
   disruptor: {
     name: "织网",
     hp: 90,
-    moveSpeed: 235,
+    moveSpeed: 211.5,
     fireCooldownMs: 833,
     damage: 35,
     projectileSpeed: 1100,
@@ -226,20 +324,68 @@ export const HEROES: Record<HeroId, {
     ultimateDurationMs: 3000
   },
   anchor: {
-    name: "锚爪", hp: 125, moveSpeed: 215, fireCooldownMs: 650,
+    name: "锚爪", hp: 125, moveSpeed: 193.5, fireCooldownMs: 650,
     damage: 28, projectileSpeed: 560, range: 660, pellets: 1, spreadRadians: 0,
     abilityCooldownMs: 10000, tacticalCooldownMs: 7000, ultimateDurationMs: 3400
+  },
+  medic: {
+    name: "辉羽", hp: 100, moveSpeed: 207.9, fireCooldownMs: 450,
+    damage: 17, projectileSpeed: 850, range: 580, pellets: 1, spreadRadians: 0,
+    abilityCooldownMs: 8000, tacticalCooldownMs: 10000, ultimateDurationMs: 2700
+  },
+  escort: {
+    name: "霁盾", hp: 112, moveSpeed: 198.9, fireCooldownMs: 325,
+    damage: 14, projectileSpeed: 820, range: 550, pellets: 1, spreadRadians: 0,
+    abilityCooldownMs: 9000, tacticalCooldownMs: 10500, ultimateDurationMs: SKILL_RULES.escort.rallyMs
+  },
+  jammer: {
+    name: "断频", hp: 93, moveSpeed: 211.5, fireCooldownMs: 370,
+    damage: 19, projectileSpeed: 880, range: 650, pellets: 1, spreadRadians: 0,
+    abilityCooldownMs: 6800, tacticalCooldownMs: 9000, ultimateDurationMs: 3150
+  },
+  siege: {
+    name: "余烬", hp: 96, moveSpeed: 194.4, fireCooldownMs: 590,
+    damage: 29, projectileSpeed: 680, range: 715, pellets: 1, spreadRadians: 0,
+    abilityCooldownMs: 8000, tacticalCooldownMs: 10000, ultimateDurationMs: 1900
   }
 };
+
+export function maxHealth(mode: MatchMode, hero: HeroId): number {
+  return Math.round(HEROES[hero].hp * MODE_BALANCE[mode].hpScale);
+}
+
+export function skillCooldownMs(mode: MatchMode, hero: HeroId, slot: "ability" | "tactical"): number {
+  const base = slot === "ability" ? HEROES[hero].abilityCooldownMs : HEROES[hero].tacticalCooldownMs;
+  return hero === "medic" || hero === "escort" ? base * MODE_BALANCE[mode].supportCooldownScale : base;
+}
+
+// Round once, after distance and cover falloff. Preserve fractional hits in 2v2.
+export function playerDamage(mode: MatchMode, raw: number): number {
+  return mode === "2v2" ? raw : Math.round(raw * MODE_BALANCE[mode].damageScale);
+}
+
+export function healingAmount(mode: MatchMode, raw: number): number {
+  return Math.round(raw * MODE_BALANCE[mode].healingScale);
+}
+
+export function botRoster(taken: HeroId[]): HeroId[] {
+  const heroes = HERO_IDS.filter(hero => !taken.includes(hero));
+  for (let i = heroes.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [heroes[i], heroes[j]] = [heroes[j], heroes[i]];
+  }
+  // Keep a damage dealer on any team made up entirely of bots.
+  const support = (hero: HeroId) => hero === "medic" || hero === "escort";
+  const secondSupport = support(heroes[2]) ? 2 : support(heroes[1]) ? 1 : -1;
+  if (secondSupport > 0 && heroes.slice(0, secondSupport).some(support)) {
+    [heroes[secondSupport], heroes[3]] = [heroes[3], heroes[secondSupport]];
+  }
+  return heroes;
+}
 
 export function isHeroId(value: unknown): value is HeroId {
   return typeof value === "string" && Object.hasOwn(HEROES, value);
 }
-
-export const SPAWNS: Record<TeamId, Vec2[]> = {
-  0: [{ x: 130, y: 390 }, { x: 130, y: 510 }],
-  1: [{ x: 1470, y: 390 }, { x: 1470, y: 510 }]
-};
 
 export const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value));
@@ -254,8 +400,13 @@ export const normalize = (x: number, y: number): Vec2 => {
 };
 
 interface SimPlayer extends PlayerSnapshot {
+  dashStart?: Vec2;
+  guardSourceId?: string;
   bot: boolean;
   botDifficulty: BotDifficulty;
+  kills: number;
+  deaths: number;
+  damage: number;
   fireReadyAt: number;
   previousAbility: boolean;
   previousUltimate: boolean;
@@ -267,13 +418,28 @@ interface SimPlayer extends PlayerSnapshot {
   turnScale: number;
 }
 
+// Only the simulation awards energy. Snapshots expose whole points, never client estimates.
+function gainEnergy(player: SimPlayer, amount: number): void {
+  if (!player.alive || amount <= 0) return;
+  player.ultimateEnergy = Math.min(ULTIMATE_ENERGY.max, player.ultimateEnergy + amount);
+}
+
+type AttackType = "weapon" | "skill" | "ultimate";
+
+function chargeForHit(source: SimPlayer, attack: AttackType, damage: number, absorbed: number): void {
+  // Count actual damage per pellet. Only non-ultimate skill hits get a flat bonus.
+  if (attack === "ultimate") return;
+  const bonus = attack === "skill" ? ULTIMATE_ENERGY.skillHit : 0;
+  gainEnergy(source, damage * ULTIMATE_ENERGY.damage + absorbed * ULTIMATE_ENERGY.shield + bonus);
+}
+
 interface Projectile extends Vec2 {
   id: string;
   startX: number;
   startY: number;
   ownerId: string;
   team: TeamId;
-  kind: "hook" | "bolt" | "bomb" | "bullet" | "pellet" | "slug";
+  kind: "hook" | "bolt" | "bomb" | "bullet" | "pellet" | "slug" | "jamDart";
   dx: number;
   dy: number;
   travelled: number;
@@ -289,16 +455,19 @@ interface Projectile extends Vec2 {
 const BOT_BEHAVIOR = {
   easy: {
     reactionMs: 800, aimRefreshMs: 450, aimError: 0.18, turnSpeed: 1.8,
+    lead: 0, predictTurns: false,
     burstMs: 450, pauseMs: 1000, moveSpeedScale: 0.78,
     abilityDelayMs: 1800, ultimateDelayMs: 4500
   },
   normal: {
     reactionMs: 250, aimRefreshMs: 150, aimError: 0.05, turnSpeed: 3.8,
+    lead: 0.55, predictTurns: false,
     burstMs: 900, pauseMs: 350, moveSpeedScale: 1,
     abilityDelayMs: 1000, ultimateDelayMs: 2500
   },
   hard: {
-    reactionMs: 80, aimRefreshMs: 90, aimError: 0.012, turnSpeed: 5.5,
+    reactionMs: 80, aimRefreshMs: 55, aimError: 0.012, turnSpeed: 5.5,
+    lead: 0.95, predictTurns: true,
     burstMs: 1050, pauseMs: 180, moveSpeedScale: 1.05,
     abilityDelayMs: 500, ultimateDelayMs: 1400
   }
@@ -309,6 +478,63 @@ interface BotState {
   spottedAt: number;
   nextAimAt: number;
   aimAngle: number;
+  observedPosition: Vec2;
+  observedVelocity: Vec2;
+  observedTurn: number;
+}
+
+function observeBotTarget(state: BotState, target: SimPlayer, dt: number, predictTurns: boolean): void {
+  const delta = { x: target.x - state.observedPosition.x, y: target.y - state.observedPosition.y };
+  state.observedPosition = { x: target.x, y: target.y };
+  const previous = state.observedVelocity;
+  const speed = dt > 0 ? Math.hypot(delta.x, delta.y) / dt : 0;
+  // A recall, dash or knockback is a change of position, not sustained velocity.
+  if (speed < 12 || speed > HEROES[target.hero].moveSpeed * 1.2) {
+    state.observedVelocity = { x: 0, y: 0 };
+    state.observedTurn = 0;
+    return;
+  }
+  const velocity = { x: delta.x / dt, y: delta.y / dt };
+  state.observedVelocity = velocity;
+  if (!predictTurns || Math.hypot(previous.x, previous.y) < 12) return;
+
+  const angle = angleDelta(Math.atan2(previous.y, previous.x), Math.atan2(velocity.y, velocity.x));
+  // After a sharp cut use the new heading. Only extrapolate gradual turns.
+  const rate = Math.abs(angle) <= 0.45 ? clamp(angle / dt, -3.5, 3.5) : 0;
+  state.observedTurn = Math.abs(angle) > 0.45 || state.observedTurn * rate < 0
+    ? rate : state.observedTurn * 0.55 + rate * 0.45;
+}
+
+function predictBotIntercept(bot: SimPlayer, target: SimPlayer, state: BotState, lead: number, covers: MapRect[], arena: ArenaLayout): Vec2 {
+  const velocity = state.observedVelocity;
+  const speed = Math.hypot(velocity.x, velocity.y) * lead;
+  if (speed < 12) return target;
+
+  const weapon = HEROES[bot.hero];
+  const limit = Math.min(0.95, weapon.range / weapon.projectileSpeed);
+  const heading = Math.atan2(velocity.y, velocity.x);
+  let position: Vec2 = target;
+  let gap = distance(bot, position);
+  let elapsed = 0;
+  // Follow the target's possible path until the projectile can reach it.
+  while (elapsed < limit) {
+    const step = Math.min(0.06, limit - elapsed);
+    const angle = heading + clamp(state.observedTurn * (elapsed + step / 2), -0.9, 0.9);
+    const next = resolvePlayerPosition(position, {
+      x: position.x + Math.cos(angle) * speed * step,
+      y: position.y + Math.sin(angle) * speed * step
+    }, covers, arena);
+    elapsed += step;
+    const nextGap = distance(bot, next) - weapon.projectileSpeed * elapsed;
+    if (nextGap <= 0) {
+      const fraction = gap / (gap - nextGap);
+      position = { x: position.x + (next.x - position.x) * fraction, y: position.y + (next.y - position.y) * fraction };
+      break;
+    }
+    position = next;
+    gap = nextGap;
+  }
+  return hasLineOfSight(bot, position, covers) ? position : target;
 }
 
 interface StaticField {
@@ -321,8 +547,19 @@ interface StaticField {
   expiresAt: number;
 }
 
+interface MortarStrike extends Vec2 {
+  ownerId: string;
+  team: TeamId;
+  radius: number;
+  damage: number;
+  deviceDamage: number;
+  impactAt: number;
+  slot: 0 | 2;
+}
+
 export class BattleSimulation {
   readonly players = new Map<string, SimPlayer>();
+  private readonly roundReady = new Set<string>();
   readonly scores: [number, number] = [0, 0];
   phase: MatchPhase = "lobby";
   round = 0;
@@ -337,32 +574,54 @@ export class BattleSimulation {
   private readonly objects: ArenaObject[] = [];
   private readonly projectiles: Projectile[] = [];
   private readonly combat: CombatFeedback[] = [];
+  private readonly recentAttackers = new Map<string, Map<string, number>>();
+  private readonly strikes: MortarStrike[] = [];
   private nextObjectId = 0;
   private lastSnapshotAt = 0;
   private lastNow = 0;
   private replayRound = false;
+  private startedAt = 0;
+  private roundWinners: TeamId[] = [];
+  private result?: MatchResult;
   private events: BattleEvent[] = [];
+
+  readonly capacity: number;
+  readonly arena: ArenaLayout;
+  private navigation?: Navigation;
+  private readonly packReadyAt: number[];
+
+  constructor(readonly mode: MatchMode = DEFAULT_MATCH_MODE) {
+    this.capacity = MODES[mode].players;
+    this.arena = ARENAS[MODES[mode].map];
+    this.packReadyAt = this.arena.packs.map(() => 0);
+  }
 
   addPlayer(player: SimulationPlayer): void {
     const heroId = isHeroId(player.hero) ? player.hero : "assault";
-    const hero = HEROES[heroId];
+    const hp = maxHealth(this.mode, heroId);
     const existing = this.players.get(player.id);
     this.players.set(player.id, {
       ...player,
       hero: heroId,
+      kills: 0,
+      deaths: 0,
+      damage: 0,
       x: 0,
       y: 0,
       aimAngle: player.team === 0 ? 0 : Math.PI,
-      hp: hero.hp,
-      maxHp: hero.hp,
+      hp,
+      maxHp: hp,
       alive: true,
       shield: 0,
+      guard: 0,
+      guardUntil: 0,
+      healingReducedUntil: 0,
       revealedUntil: 0,
       abilityCooldownUntil: 0,
       tacticalCooldownUntil: 0,
       abilityCharges: heroId === "assault" ? 2 : 1,
       shieldUntil: 0,
-      ultimateUsed: false,
+      ultimateEnergy: 0,
       fireReadyAt: 0,
       previousAbility: false,
       previousUltimate: false,
@@ -384,6 +643,8 @@ export class BattleSimulation {
   }
 
   removePlayer(id: string): void {
+    this.recentAttackers.delete(id);
+    this.roundReady.delete(id);
     this.players.delete(id);
     this.inputs.delete(id);
     this.inputReceivedAt.delete(id);
@@ -407,6 +668,7 @@ export class BattleSimulation {
   setConnected(id: string, connected: boolean): void {
     const player = this.players.get(id);
     if (player) player.connected = connected;
+    if (!connected) this.roundReady.delete(id);
   }
 
   setInput(id: string, input: PlayerInput): void {
@@ -437,14 +699,15 @@ export class BattleSimulation {
   private botFillAt = 0;
 
   syncLobby(waitingSince = Date.now()): void {
-    if (this.phase !== "lobby" && this.phase !== "countdown") return;
+    if (this.phase !== "lobby" && this.phase !== "heroSelect") return;
     if (!this.players.size) this.botFillAt = 0;
     else if (!this.botFillAt) this.botFillAt = waitingSince + BOT_FILL_WAIT_MS;
-    const full = this.players.size === MATCH_PLAYERS && [...this.players.values()].every(player => player.connected);
+    const full = this.players.size === this.capacity && [...this.players.values()].every(player => player.connected);
     if (full && this.phase === "lobby") this.start();
-    if (!full && this.phase === "countdown") {
+    if (!full && this.phase === "heroSelect") {
       this.phase = "lobby";
-      this.countdownEndsAt = 0;
+      this.roundEndsAt = 0;
+      this.roundReady.clear();
       this.events.push({ message: "玩家离开，等待补位" });
     }
   }
@@ -453,62 +716,76 @@ export class BattleSimulation {
     const now = Date.now();
     const human = this.players.get(requester);
     if (this.phase !== "lobby" || !this.botFillAt || now < this.botFillAt || !human?.connected || human.bot ||
-      this.players.size >= MATCH_PLAYERS || [...this.players.values()].some(p => !p.connected)) return false;
+      this.players.size >= this.capacity || [...this.players.values()].some(p => !p.connected)) return false;
 
-    const vacancies = MATCH_PLAYERS - this.players.size;
-    const heroes = (Object.keys(HEROES) as HeroId[]).filter(hero =>
-      ![...this.players.values()].some(player => player.hero === hero));
+    const vacancies = this.capacity - this.players.size;
+    this.addBots("normal");
+    this.events.push({ message: `已补入 ${vacancies} 名标准 AI` });
+    this.start(now);
+    return true;
+  }
+
+  addBots(difficulty: BotDifficulty): void {
+    const vacancies = this.capacity - this.players.size;
+    const heroes = botRoster([...this.players.values()].map(player => player.hero));
     for (let i = 0; i < vacancies; i++) {
       const blue = [...this.players.values()].filter(player => player.team === 0).length;
       const team = blue * 2 <= this.players.size ? 0 : 1;
+      const roster = [...this.players.values()].filter(p => p.team === team).map(p => p.hero);
+      const pool = botRoster(roster);
+      const hero = this.mode === "2v2" ? heroes[i] :
+        !roster.includes("medic") ? "medic" : pool.find(id => id !== "escort")!;
       this.addPlayer({
-        id: `arena-bot-${i}`, name: `AI · ${HEROES[heroes[i]].name}`, hero: heroes[i],
-        team, bot: true, connected: true, botDifficulty: "normal"
+        id: `arena-bot-${i}`, name: `AI · ${HEROES[hero].name}`, hero,
+        team, bot: true, connected: true, botDifficulty: team === 0 ? "normal" : difficulty
       });
     }
-    this.events.push({ message: `已补入 ${vacancies} 名标准 AI` });
-    this.startRound(now);
-    return true;
   }
 
   start(now = Date.now()): void {
     this.scores[0] = 0;
     this.scores[1] = 0;
     this.round = 0;
+    this.roundReady.clear();
     this.replayRound = false;
-    this.phase = "countdown";
-    this.countdownEndsAt = now + 3000;
+    this.phase = "heroSelect";
+    this.roundEndsAt = now + INTERMISSION_MS;
     this.placePlayersAtSpawns();
-    this.events.push({ message: "3 秒后开始比赛" });
+    this.events.push({ message: "选择首回合英雄，全员准备后开战" });
   }
 
-  countdownEndsAt = 0;
-
   tick(now = Date.now(), deltaSeconds = 1 / TICK_RATE): void {
+    // Follow the round clock, even if a browser drops frames or no input arrived.
+    const elapsed = Math.max(0, Math.min(now, this.roundEndsAt) - this.lastNow);
     this.lastNow = now;
-    if (this.phase === "countdown" && now >= this.countdownEndsAt) {
-      this.startRound(now);
-      return;
-    }
     if (this.phase !== "round") {
-      if (this.phase === "roundEnd" && now >= this.roundEndsAt) this.startRound(now);
+      if (isPickingHeroes(this.phase) && now >= this.roundEndsAt - INTERMISSION_MS) {
+        const { count, total } = this.readyCount();
+        if (now >= this.roundEndsAt || (total > 0 && count === total)) this.startRound(now);
+      }
       return;
     }
 
     const dt = clamp(deltaSeconds, 0, 0.1);
     this.updateFields(now);
+    this.updateGateStates(now);
     for (const player of this.players.values()) {
       if (!player.alive) continue;
+      gainEnergy(player, elapsed * ULTIMATE_ENERGY.perSecond / 1000);
       const input = now - (this.inputReceivedAt.get(player.id) ?? 0) <= 150
         ? this.inputs.get(player.id)
         : undefined;
+      player.dashStart = undefined;
       this.updatePlayer(player, input, now, dt);
     }
     this.updateProjectiles(now, dt);
+    this.updateStrikes(now);
     this.updateObjects(now);
-    this.updateBots(now, dt);
-    this.recordPositionHistory(now);
     this.checkRoundEnd(now);
+    if (this.phase === "round") {
+      this.updateBots(now, dt);
+      this.recordPositionHistory(now);
+    }
 
     if (now - this.lastSnapshotAt >= 1000 / SNAPSHOT_RATE) {
       this.lastSnapshotAt = now;
@@ -516,12 +793,19 @@ export class BattleSimulation {
   }
 
   snapshot(players = [...this.players.values()], now = Date.now()): BattleSnapshot {
+    const picking = isPickingHeroes(this.phase);
     return {
+      mode: this.mode,
+      packReadyAt: this.packReadyAt.slice(),
       phase: this.phase,
+      result: this.phase === "matchEnd" ? this.result : undefined,
+      roundWinner: this.phase === "roundEnd" || this.phase === "matchEnd" ? this.roundWinners[this.round - 1] ?? null : undefined,
+      roundOutcomeEndsAt: this.phase === "roundEnd" ? this.roundEndsAt - INTERMISSION_MS :
+        this.phase === "matchEnd" ? this.roundEndsAt : undefined,
+      roundReady: picking ? this.readyCount() : undefined,
       botFillAt: this.phase === "lobby" ? this.botFillAt : undefined,
       round: this.round,
       scores: [...this.scores],
-      countdownEndsAt: this.countdownEndsAt,
       roundEndsAt: this.roundEndsAt,
       serverTime: now,
       effects: [
@@ -538,10 +822,11 @@ export class BattleSimulation {
       ],
       objects: this.objects.filter(object => object.hp > 0 && object.expiresAt > now).map(object => ({ ...object })),
       combat: this.combat.filter(event => event.expiresAt > now).map(event => ({ ...event })),
-      players: players.map(({ id, name, team, hero, x, y, aimAngle, hp, maxHp, alive, shield, revealedUntil, abilityCooldownUntil, tacticalCooldownUntil, abilityCharges, shieldUntil, slowUntil, ultimateUsed, ultimateUntil, connected, lastInputSeq }) => ({
-        id, name, team, hero, x, y, aimAngle, hp, maxHp, alive, shield,
+      players: players.map(({ id, name, team, hero, bot, x, y, aimAngle, hp, maxHp, alive, shield, guard, guardUntil, healingReducedUntil, revealedUntil, abilityCooldownUntil, tacticalCooldownUntil, abilityCharges, shieldUntil, slowUntil, ultimateEnergy, ultimateUntil, connected, lastInputSeq }) => ({
+        id, name, team, hero, x, y, aimAngle, hp, maxHp, alive, shield, guard, guardUntil, healingReducedUntil,
+        roundReady: picking ? connected && (bot || this.roundReady.has(id)) : undefined,
         revealedUntil, abilityCooldownUntil, tacticalCooldownUntil, abilityCharges, shieldUntil, slowUntil,
-        ultimateUsed, ultimateUntil, connected, lastInputSeq
+        ultimateEnergy: Math.floor(ultimateEnergy), ultimateUntil, connected, lastInputSeq
       }))
     };
   }
@@ -550,43 +835,86 @@ export class BattleSimulation {
     const viewer = this.players.get(viewerId);
     if (!viewer) return { ...snapshot, players: [], effects: [], objects: [], combat: [] };
     if (snapshot.phase === "lobby") return snapshot;
-    if (snapshot.phase === "countdown") {
+    if (snapshot.phase === "heroSelect") {
       return { ...snapshot, players: snapshot.players.filter(player => player.team === viewer.team), effects: [], objects: [], combat: [] };
     }
 
     const teammates = [...this.players.values()].filter(player => player.team === viewer.team && player.alive);
+    const sight = this.highCovers();
+    const recentKnockouts = new Set(snapshot.combat
+      .filter(event => event.lethal && snapshot.serverTime - event.startedAt < 520)
+      .map(event => event.targetId));
     const visibleEnemies = [...this.players.values()].filter(player =>
-      player.team !== viewer.team && player.alive &&
-      (player.revealedUntil > snapshot.serverTime || teammates.some(teammate =>
-        distance(teammate, player) <= VISION_RANGE && this.isVisible(teammate, player)))
+      player.team !== viewer.team && (player.alive || recentKnockouts.has(player.id)) &&
+      (player.alive && player.revealedUntil > snapshot.serverTime || teammates.some(teammate =>
+        distance(teammate, player) <= VISION_RANGE && hasLineOfSight(teammate, player, sight)))
     );
     const allowed = new Set([
       ...[...this.players.values()].filter(player => player.team === viewer.team).map(player => player.id),
       ...visibleEnemies.map(player => player.id)
     ]);
-    const visibleEffects = snapshot.effects.filter(effect => effect.team === viewer.team || effect.ownerId === viewerId || teammates.some(teammate =>
-      distance(teammate, effect) <= VISION_RANGE && (this.isVisible(teammate, effect) || ["blast", "scan", "shockwave", "bomb"].includes(effect.kind) && distance(teammate, effect) < effect.radius + 160)
+    const visibleEffects = snapshot.effects.filter(effect => effect.kind === "debris" || effect.team === viewer.team || effect.ownerId === viewerId || teammates.some(teammate =>
+      distance(teammate, effect) <= VISION_RANGE && (hasLineOfSight(teammate, effect, sight) || ["blast", "scan", "shockwave", "bomb", "mortar", "purge", "surge"].includes(effect.kind) && distance(teammate, effect) < effect.radius + 160)
     ));
     return {
       ...snapshot,
       effects: visibleEffects,
       combat: snapshot.combat.filter(event => event.team === viewer.team || event.targetId === viewerId || event.targetTeam === viewer.team || teammates.some(teammate =>
-        distance(teammate, event) <= VISION_RANGE && this.isVisible(teammate, event))),
-      objects: snapshot.objects.filter(object => object.team === viewer.team || teammates.some(teammate =>
+        distance(teammate, event) <= VISION_RANGE && hasLineOfSight(teammate, event, sight))),
+      objects: snapshot.objects.filter(object => isArenaFixture(object) || object.team === viewer.team || teammates.some(teammate =>
         distance(teammate, object) <= VISION_RANGE && this.isVisible(teammate, object, object.id))),
       players: snapshot.players.filter(player => allowed.has(player.id))
     };
   }
 
+  // Count both teams before snapshot filtering hides opponents.
+  private readyCount() {
+    let count = 0, total = 0;
+    for (const player of this.players.values()) {
+      if (!player.connected) continue;
+      total++;
+      if (player.bot || this.roundReady.has(player.id)) count++;
+    }
+    return { count, total };
+  }
+
+  setRoundChoice(id: string, choice: RoundChoice, now = Date.now()): boolean {
+    const player = this.players.get(id);
+    // A draw repeats the same round number, but each break has its own deadline.
+    if (!isPickingHeroes(this.phase) || choice?.roundEndsAt !== this.roundEndsAt ||
+      now < this.roundEndsAt - INTERMISSION_MS || now >= this.roundEndsAt ||
+      !player?.connected || player.bot || !isHeroId(choice.hero) || typeof choice.ready !== "boolean") return false;
+    if (player.hero !== choice.hero) {
+      this.changeHero(id, choice.hero);
+      if (this.mode === "5v5") this.adjustBotSupport(player.team);
+    }
+    if (choice.ready) this.roundReady.add(id);
+    else this.roundReady.delete(id);
+    return true;
+  }
+
+  private adjustBotSupport(team: TeamId): void {
+    const allies = [...this.players.values()].filter(p => p.team === team);
+    const support = allies.find(p => p.bot && (p.hero === "medic" || p.hero === "escort"));
+    if (!support) return;
+    const hero = allies.some(p => !p.bot && p.hero === "medic") ? "escort" : "medic";
+    if (support.hero === hero) return;
+    this.changeHero(support.id, hero);
+    support.name = "AI · " + HEROES[hero].name;
+  }
+
   changeHero(id: string, hero: HeroId): boolean {
     const player = this.players.get(id);
-    if (!player || this.phase !== "lobby" && this.phase !== "roundEnd" || !isHeroId(hero)) return false;
+    if (!player || !isPickingHeroes(this.phase) || !isHeroId(hero)) return false;
+    if (player.hero !== hero) this.roundReady.delete(id);
     player.hero = hero;
-    player.maxHp = HEROES[hero].hp;
+    player.maxHp = maxHealth(this.mode, hero);
     player.hp = player.maxHp;
     player.alive = true;
     player.shield = 0;
-    player.ultimateUsed = false;
+    player.guard = player.guardUntil = player.healingReducedUntil = player.revealedUntil = 0;
+    player.ultimateEnergy = 0;
+    player.guardSourceId = undefined;
     player.abilityCooldownUntil = 0;
     player.tacticalCooldownUntil = 0;
     player.abilityCharges = hero === "assault" ? 2 : 1;
@@ -610,7 +938,14 @@ export class BattleSimulation {
   }
 
   private startRound(now: number): void {
+    this.roundReady.clear();
     this.phase = "round";
+    if (this.round === 0) {
+      this.startedAt = now;
+      this.roundWinners = [];
+      this.result = undefined;
+      for (const player of this.players.values()) player.kills = player.deaths = player.damage = 0;
+    }
     if (!this.replayRound) this.round += 1;
     this.replayRound = false;
     this.roundEndsAt = now + ROUND_DURATION_MS;
@@ -619,21 +954,27 @@ export class BattleSimulation {
     this.objects.length = 0;
     this.projectiles.length = 0;
     this.combat.length = 0;
+    this.recentAttackers.clear();
+    this.strikes.length = 0;
+    this.packReadyAt.fill(0);
+    this.navigation = undefined;
     this.botStates.clear();
     this.positionHistory.forEach(history => { history.length = 0; });
     this.placePlayersAtSpawns();
+    this.spawnArenaMechanisms(now);
     for (const player of this.players.values()) {
-      const hero = HEROES[player.hero];
-      player.hp = hero.hp;
-      player.maxHp = hero.hp;
+      player.maxHp = maxHealth(this.mode, player.hero);
+      player.hp = player.maxHp;
       player.alive = true;
       player.shield = 0;
+      player.guard = player.guardUntil = player.healingReducedUntil = 0;
       player.revealedUntil = 0;
       player.abilityCooldownUntil = 0;
       player.tacticalCooldownUntil = 0;
       player.abilityCharges = player.hero === "assault" ? 2 : 1;
       player.shieldUntil = 0;
-      player.ultimateUsed = false;
+      player.ultimateEnergy = 0;
+      player.guardSourceId = undefined;
       player.fireReadyAt = now;
       player.previousAbility = false;
       player.previousUltimate = false;
@@ -654,7 +995,7 @@ export class BattleSimulation {
     const teamIndex: Record<TeamId, number> = { 0: 0, 1: 0 };
     for (const player of this.players.values()) {
       const index = teamIndex[player.team];
-      const spawn = SPAWNS[player.team][index % SPAWNS[player.team].length];
+      const spawn = this.arena.spawns[player.team][index % this.arena.spawns[player.team].length];
       teamIndex[player.team] += 1;
       player.x = spawn.x;
       player.y = spawn.y;
@@ -662,8 +1003,24 @@ export class BattleSimulation {
     }
   }
 
+  private spawnArenaMechanisms(now: number): void {
+    const add = (kind: "cover" | "gate", x: number, y: number, hp: number, groupId: string, phase = 0) => {
+      this.objects.push({
+        id: `arena-${kind}-${++this.nextObjectId}`, ownerId: "arena", team: 0,
+        x, y, kind, hp, maxHp: hp, angle: 0, activeAt: now,
+        expiresAt: now + ROUND_DURATION_MS, groupId,
+        gateState: kind === "gate" ? "closed" : undefined,
+        gateChangesAt: kind === "gate" ? now + GATE_PHASE_MS + phase : undefined
+      });
+    };
+    for (const fixture of this.arena.fixtures) {
+      add(fixture.kind, fixture.x, fixture.y, fixture.kind === "cover" ? 105 : 1, fixture.id, fixture.phase);
+    }
+  }
+
   private updatePlayer(player: SimPlayer, input: PlayerInput | undefined, now: number, dt: number): void {
     if (player.shieldUntil <= now) player.shield = 0;
+    if (player.guardUntil <= now) player.guard = 0;
     if (player.hero === "assault") {
       player.dashRecharges = player.dashRecharges.filter(readyAt => readyAt > now);
       player.abilityCharges = 2 - player.dashRecharges.length;
@@ -686,11 +1043,14 @@ export class BattleSimulation {
       y: player.y + movement.y * hero.moveSpeed * speedScale * dt
     };
     this.movePlayer(player, next);
+    if (!player.alive) return;
 
     if (player.bot) {
       const targetId = this.botStates.get(player.id)?.targetId;
       const target = targetId ? this.players.get(targetId) : undefined;
-      if (!target?.alive || distance(player, target) > VISION_RANGE || !this.isVisible(player, target)) {
+      const activelySupporting = (player.hero === "medic" || player.hero === "escort") && !input.firePressed &&
+        (input.abilityPressed || input.tacticalPressed || input.ultimatePressed);
+      if (!activelySupporting && (!target?.alive || distance(player, target) > VISION_RANGE || !this.isVisible(player, target))) {
         this.botStates.delete(player.id);
         player.previousAbility = false;
         player.previousUltimate = false;
@@ -703,12 +1063,14 @@ export class BattleSimulation {
       : now >= player.abilityCooldownUntil || player.hero === "tank" && player.shieldUntil > now && player.shield > 0;
     if (input.abilityPressed && !player.previousAbility && canAbility) {
       this.activateAbility(player, movement, now, input.aimDistance);
+      if (!player.alive) return;
     }
     const hasBeacon = player.hero === "assault" && this.objects.some(object => object.ownerId === player.id && object.kind === "beacon" && object.hp > 0 && object.expiresAt > now);
     if (input.tacticalPressed && !player.previousTactical && (now >= player.tacticalCooldownUntil || hasBeacon)) {
-      this.activateTactical(player, movement, now);
+      this.activateTactical(player, now, input.aimDistance);
+      if (!player.alive) return;
     }
-    if (input.ultimatePressed && !player.previousUltimate && !player.ultimateUsed) {
+    if (input.ultimatePressed && !player.previousUltimate && canUseUltimate(player)) {
       this.activateUltimate(player, now, input.aimDistance);
     }
     if (input.firePressed && now >= player.fireReadyAt && now >= player.fireLockedUntil && !(player.hero === "tank" && player.shieldUntil > now && player.shield > 0)) this.fire(player, now);
@@ -718,9 +1080,17 @@ export class BattleSimulation {
   }
 
   private activateAbility(player: SimPlayer, movement: Vec2, now: number, aimDistance: number): void {
-    const hero = HEROES[player.hero];
-    player.abilityCooldownUntil = now + hero.abilityCooldownMs;
-    this.recordFeedback(player, "cast", ({ assault: "折跃", tank: "推进盾", disruptor: "感应绊线", anchor: "磁力钩" })[player.hero], player, now);
+    if (player.hero === "medic") {
+      const ally = this.aimedAlly(player, SKILL_RULES.medic.healReach);
+      if (!ally || ally.hp >= ally.maxHp) {
+        if (!player.bot) this.events.push({ message: "请瞄准视线内受伤的队友", team: player.team });
+        return;
+      }
+      this.healTeammate(player, ally, SKILL_RULES.medic.heal, SKILL_NAMES.medic[0], now);
+      this.addRepairBeam(player, ally, now, 470);
+    }
+    player.abilityCooldownUntil = now + skillCooldownMs(this.mode, player.hero, "ability");
+    this.recordFeedback(player, "cast", SKILL_NAMES[player.hero][0], player, now);
     const direction = Math.hypot(movement.x, movement.y) > 0.01
       ? movement
       : { x: Math.cos(player.aimAngle), y: Math.sin(player.aimAngle) };
@@ -729,6 +1099,7 @@ export class BattleSimulation {
       player.dashRecharges.push(now + 7000);
       player.abilityCooldownUntil = player.dashRecharges[0];
       const origin = { x: player.x, y: player.y };
+      player.dashStart = origin;
       const destination = { x: player.x + direction.x * 160, y: player.y + direction.y * 160 };
       this.movePlayer(player, destination);
       player.fireLockedUntil = now + 150;
@@ -751,31 +1122,41 @@ export class BattleSimulation {
       const owned = this.objects.filter(object => object.ownerId === player.id && object.kind === "trap" && object.hp > 0);
       if (owned.length >= 2) owned[0].hp = 0;
       this.addObject(player, "trap", position, now + 500, now + 25000, 25, player.aimAngle + Math.PI / 2);
-    } else {
+    } else if (player.hero === "anchor") {
       this.launchProjectile(player, "hook", now, 680, 460);
       player.fireLockedUntil = now + 220;
+    } else if (player.hero === "escort") {
+      this.grantGuard(player, this.aimedAlly(player, SKILL_RULES.escort.guardReach) ?? player, SKILL_RULES.escort.guard, SKILL_RULES.escort.guardMs, now);
+    } else if (player.hero === "jammer") {
+      this.launchProjectile(player, "jamDart", now, 770, SKILL_RULES.jammer.dartReach);
+      player.fireLockedUntil = now + 180;
+    } else if (player.hero === "siege") {
+      const { reach, radius, warningMs, damage, deviceDamage } = SKILL_RULES.siege;
+      this.queueStrike(player, this.aimPosition(player, aimDistance, reach), radius, warningMs, damage, deviceDamage, 0, now);
     }
   }
 
-  private activateTactical(player: SimPlayer, movement: Vec2, now: number): void {
-    this.recordFeedback(player, "cast", ({ assault: "回身信标", tank: "肩撞", disruptor: "脉冲扫描", anchor: "震退" })[player.hero], player, now);
-    player.tacticalCooldownUntil = now + HEROES[player.hero].tacticalCooldownMs;
+  private activateTactical(player: SimPlayer, now: number, aimDistance: number): void {
+    this.recordFeedback(player, "cast", SKILL_NAMES[player.hero][1], player, now);
+    player.tacticalCooldownUntil = now + skillCooldownMs(this.mode, player.hero, "tactical");
     if (player.hero === "assault") {
       const beacon = this.objects.find(object => object.ownerId === player.id && object.kind === "beacon" && object.hp > 0 && object.expiresAt > now);
       if (beacon) {
-        if (this.isVisible(player, beacon)) {
-          const origin = { x: player.x, y: player.y };
-          this.movePlayer(player, beacon);
-          this.shots.push({ id: `return-${player.id}-${now}`, kind: "dash", team: player.team,
-            ...origin, endX: player.x, endY: player.y, radius: 24, startedAt: now, expiresAt: now + 520 });
-        } else this.events.push({ message: "返回路线被高墙阻挡", team: player.team });
+        const origin = { x: player.x, y: player.y };
+        const landing = recallLanding(beacon, [...this.arena.covers, ...this.activeBarriers()], this.arena) ?? origin;
+        player.dashStart = undefined;
+        player.x = landing.x;
+        player.y = landing.y;
+        this.shots.push({ id: `return-${player.id}-${now}`, kind: "dash", variant: "recall", team: player.team,
+          ...origin, endX: player.x, endY: player.y, radius: 24, startedAt: now, expiresAt: now + 520 });
         beacon.hp = 0;
       } else this.addObject(player, "beacon", player, now, now + 3000, 25);
     } else if (player.hero === "tank") {
       const origin = { x: player.x, y: player.y };
+      player.dashStart = origin;
       this.movePlayer(player, { x: player.x + Math.cos(player.aimAngle) * 130, y: player.y + Math.sin(player.aimAngle) * 130 });
-      this.pushEnemies(player, 115, 85, 500, now);
-      this.shots.push({ id: `charge-${player.id}-${now}`, kind: "dash", team: player.team,
+      if (player.alive) this.pushEnemies(player, 115, 85, 500, now);
+      this.shots.push({ id: `charge-${player.id}-${now}`, kind: "dash", variant: "charge", team: player.team,
         ...origin, endX: player.x, endY: player.y, radius: 30, startedAt: now, expiresAt: now + 450 });
     } else if (player.hero === "disruptor") {
       this.shots.push({
@@ -790,6 +1171,7 @@ export class BattleSimulation {
         const angle = Math.atan2(dy, dx);
         if (Math.hypot(dx, dy) <= 480 && Math.abs(angleDelta(player.aimAngle, angle)) <= Math.PI / 4) {
           target.revealedUntil = now + 3000;
+          gainEnergy(player, ULTIMATE_ENERGY.skillHit);
           this.recordFeedback(player, "control", "已被扫描", target, now, target);
           this.shots.push({
             id: `reveal-${player.id}-${target.id}-${now}`, kind: "reveal", team: player.team,
@@ -798,55 +1180,100 @@ export class BattleSimulation {
         }
       }
       this.events.push({ message: `${player.name} 脉冲扫描`, team: player.team });
-    } else this.pushEnemies(player, 180, 105, 500, now);
+    } else if (player.hero === "anchor") this.pushEnemies(player, 180, 105, 500, now);
+    else if (player.hero === "medic") {
+      for (const ally of this.nearbyPlayers(player, player, SKILL_RULES.medic.cleanseReach, true)) {
+        if (ally.slowUntil > now || ally.revealedUntil > now) gainEnergy(player, ULTIMATE_ENERGY.skillHit);
+        ally.slowUntil = 0;
+        ally.revealedUntil = 0;
+      }
+      this.addEffect(player, "purge", player, SKILL_RULES.medic.cleanseReach, now, 570);
+    } else if (player.hero === "escort") {
+      const { screenReach, screenMs, screenHp, screenDelay } = SKILL_RULES.escort;
+      this.addObject(player, "screen", this.aimPosition(player, aimDistance, screenReach), now + screenDelay, now + screenDelay + screenMs, screenHp, player.aimAngle);
+    } else if (player.hero === "jammer") {
+      const { pulseReach, shieldDrain } = SKILL_RULES.jammer;
+      for (const enemy of this.nearbyPlayers(player, player, pulseReach, false)) {
+        if (Math.abs(angleDelta(player.aimAngle, Math.atan2(enemy.y - player.y, enemy.x - player.x))) <= Math.PI / 3) {
+          const drained = this.drainShield(player, enemy, shieldDrain, SKILL_NAMES.jammer[1], now);
+          if (drained > 0) chargeForHit(player, "skill", 0, drained);
+        }
+      }
+      this.addEffect(player, "surge", player, pulseReach, now, 530, { x: Math.cos(player.aimAngle), y: Math.sin(player.aimAngle) });
+    } else if (player.hero === "siege") {
+      const origin = { x: player.x, y: player.y };
+      player.dashStart = origin;
+      const { retreat } = SKILL_RULES.siege;
+      this.movePlayer(player, { x: player.x - Math.cos(player.aimAngle) * retreat, y: player.y - Math.sin(player.aimAngle) * retreat });
+      this.addEffect(player, "dash", origin, 25, now, 520, player);
+      player.fireLockedUntil = now + 170;
+    }
   }
 
   private activateUltimate(player: SimPlayer, now: number, aimDistance: number): void {
-    player.ultimateUsed = true;
     const hero = HEROES[player.hero];
-    player.ultimateUntil = now + hero.ultimateDurationMs;
     const position = this.aimPosition(player, aimDistance, 420);
     if (player.hero === "assault") this.launchProjectile(player, "bomb", now, 580, 500);
     else if (player.hero === "tank") {
       const center = this.aimPosition(player, aimDistance, 300);
-      let deployed = 0;
-      for (const offset of [-32, 0, 32]) {
-        const angle = player.aimAngle + Math.PI / 2;
-        const point = { x: center.x + Math.cos(angle) * offset, y: center.y + Math.sin(angle) * offset };
-        const rect = { x: point.x - 22, y: point.y - 22, width: 44, height: 44 };
-        if ([...this.players.values()].some(target => distance(target, point) < 56) || MAP_RECTS.some(cover => rectsOverlap(rect, cover)) || point.x < 40 || point.x > WORLD_WIDTH - 40 || point.y < 40 || point.y > WORLD_HEIGHT - 40) continue;
+      const segments = wallPlacement(center, player.aimAngle, this.arena, this.activeBarriers(), [...this.players.values()]);
+      for (const point of segments) {
+        if (!point.valid) continue;
         this.addObject(player, "wall", point, now + 700, now + 3700, 75);
-        deployed += 1;
       }
-      if (deployed === 0) { player.ultimateUsed = false; player.ultimateUntil = 0; this.events.push({ message: "此处没有足够空间部署断路壁", team: player.team }); return; }
+      if (!segments.some(p => p.valid)) {
+        this.events.push({ message: "此处没有足够空间部署断路壁", team: player.team });
+        return;
+      }
     } else if (player.hero === "disruptor") {
       const group = `fence-${++this.nextObjectId}`;
-      const vertices: Array<{x: number; y: number; angle: number}> = [];
-      for (let index = 0; index < 3; index += 1) {
-        const angle = -Math.PI / 2 + index * Math.PI * 2 / 3;
-        const point = { x: clamp(position.x + Math.cos(angle) * 85, 25, WORLD_WIDTH - 25), y: clamp(position.y + Math.sin(angle) * 85, 25, WORLD_HEIGHT - 25) };
-        if ([...MAP_RECTS, ...this.highCovers()].some(cover => point.x > cover.x - 16 && point.x < cover.x + cover.width + 16 && point.y > cover.y - 16 && point.y < cover.y + cover.height + 16)) {
-          player.ultimateUsed = false; player.ultimateUntil = 0;
-          this.events.push({ message: "围栏节点需要空旷位置，请调整鼠标落点", team: player.team });
-          return;
-        }
-        vertices.push({ ...point, angle });
-      }
-      if (vertices.some((vertex, index) => !this.isVisible(vertex, vertices[(index + 1) % vertices.length]))) {
-        player.ultimateUsed = false; player.ultimateUntil = 0;
-        this.events.push({ message: "电子围栏不能穿过高墙，请调整落点", team: player.team });
+      const { vertices, error } = fencePlacement(position, this.arena, this.activeBarriers());
+      if (error) {
+        this.events.push({ message: error, team: player.team });
         return;
       }
       for (const vertex of vertices) this.addObject(player, "node", vertex, now + 800, now + 4300, 30, vertex.angle, group);
-    } else this.addObject(player, "well", position, now + 800, now + 3400, 70);
-    this.recordFeedback(player, "cast", ({ assault: "追猎爆弹", tank: "断路壁", disruptor: "电子围栏", anchor: "重力绞盘" })[player.hero], player, now);
+    } else if (player.hero === "anchor") this.addObject(player, "well", position, now + 800, now + 3400, 70);
+    else if (player.hero === "medic") {
+      const { stationReach, stationHp } = SKILL_RULES.medic;
+      this.addObject(player, "station", this.aimPosition(player, aimDistance, stationReach), now + SKILL_RULES.medic.stationDelay, now + hero.ultimateDurationMs, stationHp);
+    } else if (player.hero === "escort") {
+      const { rallyReach, rally, rallyMs } = SKILL_RULES.escort;
+      for (const ally of this.nearbyPlayers(player, player, rallyReach, true)) this.grantGuard(player, ally, rally, rallyMs, now, true);
+      this.addEffect(player, "guard", player, rallyReach, now, 720);
+    } else if (player.hero === "jammer") {
+      const { towerReach, towerHp } = SKILL_RULES.jammer;
+      this.addObject(player, "jammer", this.aimPosition(player, aimDistance, towerReach), now + SKILL_RULES.jammer.towerDelay, now + hero.ultimateDurationMs, towerHp);
+    } else if (player.hero === "siege") {
+      const { salvoReach, salvoRadius, salvoDamage, salvoDeviceDamage } = SKILL_RULES.siege;
+      for (let i = 0; i < 3; i++) {
+        const point = this.aimPosition(player, aimDistance, salvoReach, player.aimAngle + (i - 1) * SKILL_RULES.siege.salvoSpread);
+        this.queueStrike(player, point, salvoRadius, 780 + i * 290, salvoDamage, salvoDeviceDamage, 2, now);
+      }
+    }
+    // Consume only after placement succeeds. A cancelled/invalid cast stays ready.
+    player.ultimateEnergy = 0;
+    player.ultimateUntil = now + hero.ultimateDurationMs;
+    this.recordFeedback(player, "cast", SKILL_NAMES[player.hero][2], player, now);
     this.events.push({ message: `${player.name} 启动${HEROES[player.hero].name}终极技能`, team: player.team });
   }
 
   private fire(player: SimPlayer, now: number): void {
     const hero = HEROES[player.hero];
     player.fireReadyAt = now + hero.fireCooldownMs;
-    const kind = ({ assault: "bullet", tank: "pellet", disruptor: "slug", anchor: "bolt" } as const)[player.hero];
+    if (player.hero === "medic" || player.hero === "escort") {
+      const rule = player.hero === "medic" ? SKILL_RULES.medic : SKILL_RULES.escort;
+      const ally = this.aimedAlly(player, rule.basicHealReach, true);
+      if (ally) {
+        const label = player.hero === "medic" ? "光针治疗" : "护航修复";
+        this.healTeammate(player, ally, rule.basicHeal, label, now);
+        this.addRepairBeam(player, ally, now, 400);
+        this.recordFeedback(player, "cast", WEAPON_NAMES[player.hero], player, now);
+        return;
+      }
+    }
+    const kind = ({ assault: "bullet", tank: "pellet", disruptor: "slug", anchor: "bolt",
+      medic: "bullet", escort: "bullet", jammer: "slug", siege: "bolt" } as const)[player.hero];
     for (let pellet = 0; pellet < hero.pellets; pellet += 1) {
       const offset = hero.pellets > 1 ? (pellet / (hero.pellets - 1) - 0.5) * hero.spreadRadians : 0;
       this.launchProjectile(player, kind, now, hero.projectileSpeed, hero.range, offset);
@@ -864,37 +1291,178 @@ export class BattleSimulation {
     return event;
   }
 
-  private applyDamage(source: SimPlayer, target: SimPlayer, amount: number, direction: Vec2, now: number, label = WEAPON_NAMES[source.hero], from: Vec2 = source): void {
-    if (!target.alive) return;
-    const shielded = target.hero === "tank" && now < target.shieldUntil && Math.abs(angleDelta(target.aimAngle, Math.atan2(-direction.y, -direction.x))) <= Math.PI / 3;
-    const absorbed = shielded ? Math.min(target.shield, amount) : 0;
-    target.shield -= absorbed;
-    const lost = Math.min(target.hp, amount - absorbed);
-    target.hp = Math.max(0, target.hp - lost);
-    const event = this.recordFeedback(source, lost > 0 ? "damage" : "block", label, target, now, target, lost, absorbed, from);
-    if (target.hp <= 0) {
-      event.lethal = true;
-      target.alive = false;
-      target.shield = 0;
-      target.shieldUntil = 0;
-      this.events.push({ message: source.name + " 用" + label + "击倒 " + target.name, team: source.team });
+  private nearbyPlayers(player: SimPlayer, origin: Vec2, range: number, friendly: boolean): SimPlayer[] {
+    return [...this.players.values()].filter(target => target.alive && (target.team === player.team) === friendly &&
+      distance(target, origin) <= range && this.isVisible(origin, target));
+  }
+
+  private aimedAlly(player: SimPlayer, reach: number, woundedOnly = player.hero === "medic"): SimPlayer | undefined {
+    return this.nearbyPlayers(player, player, reach, true).filter(ally =>
+      ally !== player && (!woundedOnly || ally.hp < ally.maxHp) && inSupportAim(player, ally, reach))
+      .sort((a, b) => aimOffset(player, a) - aimOffset(player, b))[0];
+  }
+
+  private addEffect(player: SimPlayer, kind: ActiveEffect["kind"], origin: Vec2, radius: number, now: number, duration: number, end?: Vec2, variant?: ActiveEffect["variant"]): void {
+    this.shots.push({ id: `${kind}-${++this.nextObjectId}`, kind, variant, team: player.team,
+      x: origin.x, y: origin.y, radius, endX: end?.x, endY: end?.y, startedAt: now, expiresAt: now + duration });
+  }
+
+  private addRepairBeam(source: SimPlayer, ally: SimPlayer, now: number, duration: number): void {
+    const previous = this.shots.find(effect => effect.kind === "repair" && effect.ownerId === source.id && effect.targetId === ally.id);
+    if (previous) previous.expiresAt = now;
+    this.shots.push({ id: `repair-${++this.nextObjectId}`, kind: "repair", team: source.team,
+      ownerId: source.id, targetId: ally.id, x: source.x, y: source.y, endX: ally.x, endY: ally.y,
+      radius: 24, startedAt: now, expiresAt: now + duration });
+  }
+
+  private healTeammate(source: SimPlayer, ally: SimPlayer, amount: number, label: string, now: number): void {
+    // Health packs and ultimate stations use heal directly and cannot recharge Q.
+    const restored = this.heal(source, ally, amount, label, now);
+    gainEnergy(source, restored * ULTIMATE_ENERGY.healing / MODE_BALANCE[this.mode].healingScale);
+  }
+
+  private heal(source: SimPlayer, ally: SimPlayer, amount: number, label: string, now: number, from: Vec2 = source): number {
+    if (!ally.alive) return 0;
+    const base = healingAmount(this.mode, amount);
+    const healed = Math.min(ally.maxHp - ally.hp, base * (ally.healingReducedUntil > now ? SKILL_RULES.jammer.healScale : 1));
+    if (healed <= 0) return 0;
+    ally.hp += healed;
+    this.recordFeedback(source, "heal", label, ally, now, ally, healed, 0, from);
+    return healed;
+  }
+
+  private grantGuard(source: SimPlayer, ally: SimPlayer, amount: number, duration: number, now: number, ultimate = false): void {
+    // Reapplying gear can replace the remaining charge. It cannot layer another shield.
+    if (ally.guardUntil <= now || amount >= ally.guard) {
+      ally.guard = amount;
+      ally.guardUntil = now + duration;
+      ally.guardSourceId = ultimate ? undefined : source.id;
+      this.addEffect(source, "guard", ally, 34, now, 530);
     }
   }
 
-  private movePlayer(player: SimPlayer, destination: Vec2): void {
-    const x = clamp(destination.x, 20, WORLD_WIDTH - 20);
-    const y = clamp(destination.y, 20, WORLD_HEIGHT - 20);
-    const walls: MapRect[] = this.objects.filter(object => object.kind === "wall" && object.hp > 0 && object.activeAt <= this.lastNow && object.expiresAt > this.lastNow)
-      .map(wall => ({ x: wall.x - 22, y: wall.y - 22, width: 44, height: 44, kind: "high" }));
-    const resolved = resolvePlayerPosition({ x: player.x, y: player.y }, { x, y }, [...MAP_RECTS, ...walls]);
-    player.x = resolved.x;
-    player.y = resolved.y;
+  private drainShield(source: SimPlayer, enemy: SimPlayer, amount: number, label: string, now: number, from: Vec2 = source): number {
+    const guard = enemy.guardUntil > now ? Math.min(enemy.guard, amount) : 0;
+    enemy.guard -= guard;
+    const shield = enemy.shieldUntil > now ? Math.min(enemy.shield, amount - guard) : 0;
+    enemy.shield -= shield;
+    if (guard + shield > 0) this.recordFeedback(source, "block", label, enemy, now, enemy, 0, guard + shield, from);
+    return guard + shield;
   }
 
-  private highCovers(ignoredWallId?: string): MapRect[] {
-    return [...MAP_RECTS.filter(rect => rect.kind === "high"), ...this.objects
-      .filter(object => object.kind === "wall" && object.id !== ignoredWallId && object.hp > 0 && object.activeAt <= this.lastNow && object.expiresAt > this.lastNow)
-      .map(wall => ({ x: wall.x - 22, y: wall.y - 22, width: 44, height: 44, kind: "high" as const }))];
+  private inhibit(source: SimPlayer, enemy: SimPlayer, duration: number, label: string, now: number, origin: Vec2 = source): void {
+    const alreadyActive = enemy.healingReducedUntil > now;
+    enemy.healingReducedUntil = Math.max(enemy.healingReducedUntil, now + duration);
+    if (!alreadyActive) this.recordFeedback(source, "control", label, enemy, now, enemy, 0, 0, origin);
+  }
+
+  private queueStrike(player: SimPlayer, point: Vec2, radius: number, delay: number, damage: number, deviceDamage: number, slot: 0 | 2, now: number): void {
+    this.strikes.push({ ownerId: player.id, team: player.team, ...point, radius, damage, deviceDamage, impactAt: now + delay, slot });
+    this.addEffect(player, "mortar", point, radius, now, delay);
+  }
+
+  private updateStrikes(now: number): void {
+    for (let i = 0; i < this.strikes.length;) {
+      const strike = this.strikes[i];
+      if (now < strike.impactAt) { i++; continue; }
+      this.strikes.splice(i, 1);
+      const source = this.players.get(strike.ownerId);
+      if (!source) continue;
+      for (const enemy of this.nearbyPlayers(source, strike, strike.radius, false)) {
+        this.applyDamage(source, enemy, strike.damage, normalize(enemy.x - strike.x, enemy.y - strike.y), now,
+          strike.slot === 2 ? "ultimate" : "skill", SKILL_NAMES.siege[strike.slot], strike);
+      }
+      for (const object of this.objects) {
+        if (object.hp <= 0 || object.expiresAt <= now || object.kind === "gate" || (object.team === strike.team && object.kind !== "cover")) continue;
+        const rect = activeBarrier(object, now);
+        const near = rect ? { x: clamp(strike.x, rect.x, rect.x + rect.width), y: clamp(strike.y, rect.y, rect.y + rect.height) } :
+          object.kind === "screen" ? nearestOnSegment(strike, ...screenEnds(object)) : object;
+        if (distance(strike, near) <= strike.radius && this.isVisible(strike, near, object.id)) {
+          this.damageDevice(source, object, strike.deviceDamage, near, now);
+        }
+      }
+      this.addEffect(source, "blast", strike, strike.radius, now, 500, undefined, "artillery");
+    }
+  }
+
+  private applyDamage(source: SimPlayer, target: SimPlayer, amount: number, direction: Vec2, now: number, attack: AttackType, label: string, from: Vec2): void {
+    if (!target.alive) return;
+    amount = playerDamage(this.mode, amount);
+    const shielded = target.hero === "tank" && now < target.shieldUntil && Math.abs(angleDelta(target.aimAngle, Math.atan2(-direction.y, -direction.x))) <= Math.PI / 3;
+    const frontal = shielded ? Math.min(target.shield, amount) : 0;
+    target.shield -= frontal;
+    const guard = target.guardUntil > now ? Math.min(target.guard, amount - frontal) : 0;
+    target.guard -= guard;
+    const absorbed = frontal + guard;
+    const unblocked = amount - absorbed;
+    const lost = Math.min(target.hp, this.healthDamageAfterFocusFire(source.id, target.id, unblocked, now));
+    target.hp = Math.max(0, target.hp - lost);
+    source.damage += lost;
+    chargeForHit(source, attack, lost, absorbed);
+    if (frontal > 0) gainEnergy(target, frontal * ULTIMATE_ENERGY.shield);
+    if (guard > 0 && target.guardSourceId) {
+      const protector = this.players.get(target.guardSourceId);
+      if (protector) gainEnergy(protector, guard * ULTIMATE_ENERGY.shield);
+    }
+    const event = this.recordFeedback(source, lost > 0 ? "damage" : "block", label, target, now, target, lost, absorbed, from);
+    if (target.hp <= 0) this.eliminate(source, target, event);
+  }
+
+  // Preserve duels and the value of breaking shields. Only reduce health
+  // damage after several different opponents have landed unblocked hits.
+  private healthDamageAfterFocusFire(source: string, target: string, damage: number, now: number): number {
+    if (this.mode !== "5v5" || damage <= 0) return damage;
+    let attackers = this.recentAttackers.get(target);
+    if (!attackers) this.recentAttackers.set(target, attackers = new Map());
+    attackers.set(source, now);
+    for (const [id, at] of attackers) {
+      if (at + FOCUS_FIRE_WINDOW_MS < now) attackers.delete(id);
+    }
+    return Math.max(1, Math.round(damage / (1 + FOCUS_FIRE_FALLOFF * (attackers.size - 1))));
+  }
+
+  private eliminate(source: SimPlayer, target: SimPlayer, event: CombatFeedback): void {
+    if (source.team !== target.team) source.kills++;
+    target.deaths++;
+    event.lethal = true;
+    // The kill feed keeps the victim identity after their knockdown pose fades.
+    event.victim = { name: target.name, hero: target.hero };
+    target.alive = false;
+    target.shield = 0;
+    target.shieldUntil = 0;
+    target.guard = target.guardUntil = target.healingReducedUntil = 0;
+  }
+
+  private movePlayer(player: SimPlayer, destination: Vec2, source = player): void {
+    const resolved = resolvePlayerPosition(player, destination, [...this.arena.covers, ...this.activeBarriers()], this.arena);
+    player.x = resolved.x;
+    player.y = resolved.y;
+    if (isPit(this.arena, resolved)) {
+      const event = this.recordFeedback(source, "damage", "坠入裂谷", player, this.lastNow, player, player.hp);
+      if (source === player) event.sourceName = "环境";
+      player.hp = 0;
+      this.eliminate(source, player, event);
+      return;
+    }
+    if (player.hp >= player.maxHp) return;
+    for (const [i, pack] of this.arena.packs.entries()) {
+      const { radius, heal, respawnMs } = HEALTH_PACKS[pack.size];
+      if (this.packReadyAt[i] > this.lastNow || distance(player, pack) > radius) continue;
+      this.heal(player, player, heal, pack.size === "small" ? "小型血包" : "大型血包", this.lastNow, pack);
+      this.packReadyAt[i] = this.lastNow + respawnMs;
+      break;
+    }
+  }
+
+  private activeBarriers(ignoredBarrierId?: string): MapRect[] {
+    return this.objects
+      .filter(object => object.id !== ignoredBarrierId)
+      .map(object => activeBarrier(object, this.lastNow))
+      .filter((barrier): barrier is MapRect => barrier !== undefined);
+  }
+
+  private highCovers(ignoredBarrierId?: string): MapRect[] {
+    return [...this.arena.covers.filter(rect => rect.kind === "high"), ...this.activeBarriers(ignoredBarrierId)];
   }
 
   private addObject(player: SimPlayer, kind: ArenaObject["kind"], position: Vec2, activeAt: number, expiresAt: number, hp: number, angle = 0, groupId = ""): ArenaObject {
@@ -904,20 +1472,8 @@ export class BattleSimulation {
     return object;
   }
 
-  private aimPosition(player: SimPlayer, requested: number, maximum: number): Vec2 {
-    const direction = { x: Math.cos(player.aimAngle), y: Math.sin(player.aimAngle) };
-    let range = clamp(requested, 60, maximum);
-    for (const cover of this.highCovers()) {
-      const hit = rayRect(player, direction, range, cover);
-      if (hit !== null) range = Math.min(range, Math.max(0, hit - 30));
-    }
-    let position: Vec2;
-    do {
-      position = { x: clamp(player.x + direction.x * range, 25, WORLD_WIDTH - 25), y: clamp(player.y + direction.y * range, 25, WORLD_HEIGHT - 25) };
-      const occupied = MAP_RECTS.some(cover => position.x > cover.x - 16 && position.x < cover.x + cover.width + 16 && position.y > cover.y - 16 && position.y < cover.y + cover.height + 16);
-      if (!occupied || range === 0) return position;
-      range = Math.max(0, range - 10);
-    } while (true);
+  private aimPosition(player: SimPlayer, requested: number, maximum: number, aimAngle = player.aimAngle): Vec2 {
+    return skillPosition({ x: player.x, y: player.y, aimAngle }, requested, maximum, this.highCovers(), this.arena);
   }
 
   private pushEnemies(player: SimPlayer, range: number, force: number, slowMs: number, now: number): void {
@@ -928,12 +1484,14 @@ export class BattleSimulation {
       if (length <= range && forward >= TANK_SHOCKWAVE_FORWARD_DOT) {
         const origin = { x: target.x, y: target.y };
         target.slowUntil = now + slowMs;
+        gainEnergy(player, ULTIMATE_ENERGY.skillHit);
         const direction = normalize(dx, dy);
-        this.movePlayer(target, { x: target.x + direction.x * force, y: target.y + direction.y * force });
+        this.movePlayer(target, { x: target.x + direction.x * force, y: target.y + direction.y * force }, player);
         this.recordFeedback(player, "control", player.hero === "tank" ? "肩撞 · 击退" : "震退", origin, now, target);
       }
     }
     this.shots.push({ id: `push-${player.id}-${now}`, kind: "shockwave", team: player.team,
+      variant: player.hero === "anchor" ? "repulse" : "charge",
       x: player.x, y: player.y, endX: player.x + Math.cos(player.aimAngle) * range,
       endY: player.y + Math.sin(player.aimAngle) * range, radius: range, startedAt: now, expiresAt: now + 500 });
   }
@@ -941,8 +1499,8 @@ export class BattleSimulation {
   private launchProjectile(player: SimPlayer, kind: Projectile["kind"], now: number, speed: number, range: number, offset = 0): void {
     this.projectiles.push({ id: `${kind}-${++this.nextObjectId}`, ownerId: player.id, team: player.team, kind,
       x: player.x, y: player.y, startX: player.x, startY: player.y, dx: Math.cos(player.aimAngle + offset) * speed, dy: Math.sin(player.aimAngle + offset) * speed,
-      damage: kind === "hook" ? 0 : kind === "bomb" ? 45 : HEROES[player.hero].damage,
-      label: kind === "hook" ? "磁力钩" : kind === "bomb" ? "追猎爆弹" : WEAPON_NAMES[player.hero],
+      damage: kind === "hook" ? 0 : kind === "bomb" ? 45 : kind === "jamDart" ? SKILL_RULES.jammer.dartDamage : HEROES[player.hero].damage,
+      label: kind === "hook" ? SKILL_NAMES.anchor[0] : kind === "bomb" ? SKILL_NAMES.assault[2] : kind === "jamDart" ? SKILL_NAMES.jammer[0] : WEAPON_NAMES[player.hero],
       travelled: 0, damageScale: 1, range, startedAt: now, expiresAt: now + (kind === "bomb" ? 1800 : range / speed * 1000 + 100) });
   }
 
@@ -969,7 +1527,15 @@ export class BattleSimulation {
         if (projectile.kind === "bomb") {
           for (const target of this.players.values()) {
             if (target.alive && target.team !== projectile.team && distance(target, projectile) <= 105 && this.isVisible(projectile, target)) {
-              this.applyDamage(owner, target, 45, normalize(target.x - projectile.x, target.y - projectile.y), now, projectile.label, projectile);
+              this.applyDamage(owner, target, 45, normalize(target.x - projectile.x, target.y - projectile.y), now, "ultimate", projectile.label, projectile);
+            }
+          }
+          for (const object of this.objects) {
+            if (object.kind !== "cover" || !activeBarrier(object, now)) continue;
+            const rect = barrierFootprint(object);
+            const near = { x: clamp(projectile.x, rect.x, rect.x + rect.width), y: clamp(projectile.y, rect.y, rect.y + rect.height) };
+            if (distance(projectile, near) <= 105 && this.isVisible(projectile, near, object.id)) {
+              this.damageDevice(owner, object, 60, near, now);
             }
           }
           this.shots.push({ id: `blast-${projectile.id}`, kind: "blast", team: projectile.team,
@@ -991,11 +1557,15 @@ export class BattleSimulation {
       let objectHit: ArenaObject | undefined;
       let targetHit: SimPlayer | undefined;
       for (const object of this.objects) {
-        if (object.team === projectile.team || object.hp <= 0 || object.expiresAt <= now) continue;
-        if (object.kind === "wall" && object.activeAt > now) continue;
-        const hit = object.kind === "wall"
-          ? rayRect(projectile, direction, hitAt, { x: object.x - 22, y: object.y - 22, width: 44, height: 44, kind: "high" })
-          : rayCircle(projectile, direction, object, 15);
+        const neutral = object.kind === "cover" || object.kind === "gate";
+        if ((!neutral && object.team === projectile.team) || object.hp <= 0 || object.expiresAt <= now) continue;
+        if (object.kind === "screen" && object.activeAt > now) continue;
+        const barrier = activeBarrier(object, now);
+        if (["wall", "cover", "gate"].includes(object.kind) && !barrier) continue;
+        const hit = barrier
+          ? rayRect(projectile, direction, hitAt, barrier)
+          : object.kind === "screen" ? raySegment(projectile, direction, hitAt, ...screenEnds(object))
+            : rayCircle(projectile, direction, object, 15);
         if (hit !== null && hit <= hitAt) { hitAt = hit; objectHit = object; targetHit = undefined; stop = true; }
       }
       for (const target of this.players.values()) {
@@ -1006,10 +1576,14 @@ export class BattleSimulation {
       const shield = this.interceptShield(projectile.team, projectile, direction, hitAt, now);
       if (shield) hitAt = shield.distance;
       const damagingBullet = !["hook", "bomb"].includes(projectile.kind);
-      if (damagingBullet && MAP_RECTS.some(cover => cover.kind === "low" && rayRect(projectile, direction, hitAt, cover) !== null)) projectile.damageScale = 0.5;
+      const attack = projectile.kind === "bomb" ? "ultimate" :
+        projectile.kind === "hook" || projectile.kind === "jamDart" ? "skill" : "weapon";
+      if (damagingBullet && this.arena.covers.some(cover => cover.kind === "low" && rayRect(projectile, direction, hitAt, cover) !== null)) projectile.damageScale = 0.5;
       if (shield) {
-        const amount = Math.min(shield.player.shield, damagingBullet ? projectile.damage * projectile.damageScale : 15);
+        const amount = Math.min(shield.player.shield, damagingBullet ? playerDamage(this.mode, projectile.damage * projectile.damageScale) : 15);
         shield.player.shield = Math.max(0, shield.player.shield - amount);
+        chargeForHit(owner, attack, 0, amount);
+        gainEnergy(shield.player, amount * ULTIMATE_ENERGY.shield);
         this.recordFeedback(owner, "block", projectile.label, { x: projectile.x + direction.x * hitAt, y: projectile.y + direction.y * hitAt }, now, shield.player, 0, amount, projectile);
         stop = true; targetHit = undefined; objectHit = undefined;
       }
@@ -1025,18 +1599,21 @@ export class BattleSimulation {
         });
         const damage = projectile.damage * projectile.damageScale * (projectile.kind === "bullet" && projectile.travelled > 350 ? 0.55 : 1);
         if (objectHit && projectile.kind !== "bomb") {
-          objectHit.hp -= damagingBullet ? damage : 15;
-          this.recordFeedback(owner, objectHit.hp <= 0 ? "destroy" : "impact", objectHit.hp <= 0 ? "装置摧毁" : "装置命中", projectile, now);
+          this.damageDevice(owner, objectHit, damagingBullet ? damage : 15, projectile, now);
         } else if (!targetHit && !shield) this.recordFeedback(owner, "impact", "弹着", projectile, now);
         if (targetHit && projectile.kind === "hook") {
           const pull = normalize(owner.x - targetHit.x, owner.y - targetHit.y);
           const pullDistance = clamp(distance(owner, targetHit) - 65, 0, 180);
-          this.movePlayer(targetHit, { x: targetHit.x + pull.x * pullDistance, y: targetHit.y + pull.y * pullDistance });
+          this.movePlayer(targetHit, { x: targetHit.x + pull.x * pullDistance, y: targetHit.y + pull.y * pullDistance }, owner);
           targetHit.slowUntil = now + 350;
+          gainEnergy(owner, ULTIMATE_ENERGY.skillHit);
           this.recordFeedback(owner, "control", "磁力钩 · 拉拽", targetHit, now, targetHit);
-          this.shots.push({ id: `chain-${projectile.id}`, kind: "shot", team: owner.team, x: owner.x, y: owner.y,
+          this.shots.push({ id: `chain-${projectile.id}`, kind: "shot", variant: "chain", team: owner.team, x: owner.x, y: owner.y,
             endX: targetHit.x, endY: targetHit.y, radius: 0, startedAt: now, expiresAt: now + 300 });
-        } else if (targetHit && damagingBullet) this.applyDamage(owner, targetHit, damage, direction, now, projectile.label, { x: projectile.startX, y: projectile.startY });
+        } else if (targetHit && damagingBullet) {
+          this.applyDamage(owner, targetHit, damage, direction, now, attack, projectile.label, { x: projectile.startX, y: projectile.startY });
+          if (projectile.kind === "jamDart" && targetHit.alive) this.inhibit(owner, targetHit, SKILL_RULES.jammer.inhibitMs, "抑疗镖 · 治疗降低", now);
+        }
         if (projectile.kind === "bomb") {
           if (!targetHit) { projectile.x -= direction.x * 2; projectile.y -= direction.y * 2; }
           projectile.dx = 0; projectile.dy = 0;
@@ -1048,9 +1625,26 @@ export class BattleSimulation {
     }
   }
 
+  private damageDevice(owner: SimPlayer, object: ArenaObject, amount: number, at: Vec2, now: number): void {
+    if (object.kind === "screen") {
+      const protector = this.players.get(object.ownerId);
+      if (protector) gainEnergy(protector, Math.min(amount, object.hp) * ULTIMATE_ENERGY.shield);
+    }
+    if (object.kind !== "gate") object.hp -= amount;
+    const destroyed = object.hp <= 0;
+    const label = object.kind === "cover" ? (destroyed ? "掩体已破坏" : "命中掩体") :
+      object.kind === "gate" ? "命中闸门" : destroyed ? "装置摧毁" : "装置命中";
+    this.recordFeedback(owner, destroyed ? "destroy" : "impact", label, at, now);
+    if (destroyed && object.kind === "cover") this.shots.push({
+      id: `debris-${object.id}`, kind: "debris", team: owner.team, x: object.x, y: object.y,
+      radius: 38, startedAt: now, expiresAt: now + 600
+    });
+  }
+
   private updateObjects(now: number): void {
     for (const object of this.objects) {
       if (object.hp <= 0 || object.expiresAt <= now) continue;
+      if (object.kind === "gate") continue;
       if (object.kind === "wall" && object.activeAt <= now && object.groupId !== "raised") {
         if ([...this.players.values()].some(player => player.alive && Math.abs(player.x - object.x) < 42 && Math.abs(player.y - object.y) < 42)) {
           object.hp = 0;
@@ -1059,17 +1653,40 @@ export class BattleSimulation {
         object.groupId = "raised";
       }
       if (object.activeAt > now) continue;
-      if (object.kind === "trap") {
+      if (object.kind === "station" || object.kind === "jammer") {
+        if (now < (object.pulseAt ?? object.activeAt)) continue;
+        const owner = this.players.get(object.ownerId);
+        if (!owner) continue;
+        if (object.kind === "station") {
+          const { stationRadius, stationHeal, stationPulses } = SKILL_RULES.medic;
+          const pulse = (object.pulseCount ?? 0) + 1;
+          object.pulseCount = pulse;
+          object.pulseAt = pulse >= stationPulses ? object.expiresAt : now + 760;
+          for (const ally of this.nearbyPlayers(owner, object, stationRadius, true)) this.heal(owner, ally, stationHeal, SKILL_NAMES.medic[2], now, object);
+          this.addEffect(owner, "repair", object, stationRadius, now, 630);
+        } else {
+          const { towerRadius, towerDrain } = SKILL_RULES.jammer;
+          object.pulseAt = now + 840;
+          for (const enemy of this.nearbyPlayers(owner, object, towerRadius, false)) {
+            this.inhibit(owner, enemy, 950, "静频塔 · 治疗降低", now, object);
+            this.drainShield(owner, enemy, towerDrain, SKILL_NAMES.jammer[2], now, object);
+          }
+          this.addEffect(owner, "surge", object, towerRadius, now, 630);
+        }
+      } else if (object.kind === "trap") {
         const a = { x: object.x - Math.cos(object.angle) * 65, y: object.y - Math.sin(object.angle) * 65 };
         const b = { x: object.x + Math.cos(object.angle) * 65, y: object.y + Math.sin(object.angle) * 65 };
         for (const target of this.players.values()) {
           if (!target.alive || target.team === object.team || now < target.trapHitUntil || !this.isVisible(object, target)) continue;
-          if (distanceToSegment(target, a, b) <= 21) {
+          if (touchesWire(target, a, b, 21)) {
             target.slowUntil = now + 1000; target.revealedUntil = now + 2000; target.trapHitUntil = now + 1200;
             object.hp = 0;
             const owner = this.players.get(object.ownerId);
-            if (owner) this.recordFeedback(owner, "control", "绊线触发 · 减速", target, now, target, 0, 0, object);
-            this.shots.push({ id: `trap-hit-${object.id}`, kind: "reveal", team: object.team,
+            if (owner) {
+              gainEnergy(owner, ULTIMATE_ENERGY.skillHit);
+              this.recordFeedback(owner, "control", "绊线触发 · 减速", target, now, target, 0, 0, object);
+            }
+            this.shots.push({ id: `trap-hit-${object.id}`, kind: "reveal", variant: "trap", team: object.team,
               x: target.x, y: target.y, radius: 30, startedAt: now, expiresAt: now + 900 });
             break;
           }
@@ -1080,10 +1697,10 @@ export class BattleSimulation {
           if (!target.alive || target.team === object.team || distance(target, object) > 160 || !this.isVisible(object, target)) continue;
           if (object.groupId !== "triggered") {
             const pull = normalize(object.x - target.x, object.y - target.y);
-            this.movePlayer(target, { x: target.x + pull.x * Math.min(100, distance(target, object)), y: target.y + pull.y * Math.min(100, distance(target, object)) });
+            this.movePlayer(target, { x: target.x + pull.x * Math.min(100, distance(target, object)), y: target.y + pull.y * Math.min(100, distance(target, object)) }, owner);
             if (owner) {
               this.recordFeedback(owner, "control", "重力绞盘 · 牵引", target, now, target, 0, 0, object);
-              this.applyDamage(owner, target, 12, { x: -pull.x, y: -pull.y }, now, "重力绞盘", object);
+              this.applyDamage(owner, target, 12, { x: -pull.x, y: -pull.y }, now, "ultimate", SKILL_NAMES.anchor[2], object);
             }
           }
           target.slowUntil = Math.max(target.slowUntil, now + 90);
@@ -1093,15 +1710,35 @@ export class BattleSimulation {
         for (const other of this.objects) {
           if (other.kind !== "node" || other.hp <= 0 || other.expiresAt <= now || other.groupId !== object.groupId || other.id <= object.id || !this.isVisible(object, other)) continue;
           for (const target of this.players.values()) {
-            if (!target.alive || target.team === object.team || now < target.fenceHitUntil || distanceToSegment(target, object, other) > 20 || !this.isVisible(object, target)) continue;
+            if (!target.alive || target.team === object.team || now < target.fenceHitUntil || !touchesWire(target, object, other, 20) || !this.isVisible(object, target)) continue;
             target.slowUntil = now + 550; target.fenceHitUntil = now + 1000;
             const owner = this.players.get(object.ownerId);
-            if (owner) this.applyDamage(owner, target, 18, normalize(target.x - object.x, target.y - object.y), now, "电子围栏", object);
+            if (owner) this.applyDamage(owner, target, 18, normalize(target.x - object.x, target.y - object.y), now, "ultimate", SKILL_NAMES.disruptor[2], object);
           }
         }
       }
     }
     for (let index = this.objects.length - 1; index >= 0; index -= 1) if (this.objects[index].hp <= 0 || this.objects[index].expiresAt <= now) this.objects.splice(index, 1);
+  }
+
+  private updateGateStates(now: number): void {
+    for (const object of this.objects) {
+      if (object.kind !== "gate" || object.hp <= 0 || object.activeAt > now || object.expiresAt <= now) continue;
+      const changesAt = object.gateChangesAt ?? now;
+      if (object.gateState === "closed") {
+        if (now >= changesAt) {
+          object.gateState = "open";
+          object.gateChangesAt = now + GATE_PHASE_MS;
+        }
+      } else if (now >= changesAt) {
+        const rect = barrierFootprint(object);
+        const occupied = [...this.players.values()].some(player => player.alive && overlapsPlayer(rect, player.x, player.y));
+        if (!occupied) {
+          object.gateState = "closed";
+          object.gateChangesAt = now + GATE_PHASE_MS;
+        } else object.gateState = "warning";
+      } else if (now >= changesAt - GATE_WARNING_MS) object.gateState = "warning";
+    }
   }
 
   private updateFields(now: number): void {
@@ -1137,20 +1774,98 @@ export class BattleSimulation {
   }
 
   private updateBots(now: number, dt: number): void {
-    const bots = [...this.players.values()].filter(player => player.bot && player.alive);
+    const players = [...this.players.values()];
+    const bots = players.filter(player => player.bot && player.alive);
+    if (!bots.length) return;
+    const covers = [...this.arena.covers, ...this.activeBarriers()];
+    if (this.mode === "5v5") {
+      this.navigation ??= new Navigation(this.arena);
+      this.navigation.update(covers);
+    }
     for (const bot of bots) {
       const behavior = BOT_BEHAVIOR[bot.botDifficulty];
-      const targets = [...this.players.values()]
+      const allies = players.filter(p => p.team === bot.team && p.id !== bot.id && p.alive);
+      const ally = bot.hero === "medic" || bot.hero === "escort" ? allies.filter(p =>
+        distance(bot, p) <= (bot.hero === "medic" ? SKILL_RULES.medic.healReach : SKILL_RULES.escort.guardReach) &&
+        hasLineOfSight(bot, p, covers)).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0] : undefined;
+      const needsHeal = ally && bot.hero === "medic" && ally.hp <= ally.maxHp - 17 && now >= bot.abilityCooldownUntil &&
+        (ally.healingReducedUntil <= now || this.mode === "5v5" && ally.hp <= ally.maxHp * .35);
+      const saveAlly = ally && bot.hero === "escort" && ally.hp < ally.maxHp * .72 && distance(bot, ally) <= SKILL_RULES.escort.guardReach &&
+        ally.guard <= 10 && now >= bot.abilityCooldownUntil;
+      const basicHealReach = bot.hero === "medic" ? SKILL_RULES.medic.basicHealReach :
+        bot.hero === "escort" ? SKILL_RULES.escort.basicHealReach : 0;
+      const basicHealAlly = ally && ally.hp < ally.maxHp * .9 && distance(bot, ally) <= basicHealReach &&
+        now >= bot.fireReadyAt ? ally : undefined;
+      const targets = players
         .filter(target => target.alive && target.team !== bot.team &&
-          distance(bot, target) <= VISION_RANGE && this.isVisible(bot, target))
+          distance(bot, target) <= VISION_RANGE && hasLineOfSight(bot, target, covers))
         .sort((a, b) => distance(bot, a) - distance(bot, b));
       let state = this.botStates.get(bot.id);
       const target = targets.find(candidate => candidate.id === state?.targetId) ?? targets[0];
+      if (basicHealAlly && !(needsHeal && basicHealAlly.hp <= basicHealAlly.maxHp * .4) && !saveAlly) {
+        this.inputs.set(bot.id, {
+          protocolVersion: PROTOCOL_VERSION, seq: bot.lastInputSeq + 1, clientTime: now,
+          moveX: 0, moveY: 0, aimAngle: Math.atan2(basicHealAlly.y - bot.y, basicHealAlly.x - bot.x), aimDistance: distance(bot, basicHealAlly),
+          firePressed: true, abilityPressed: false, tacticalPressed: false, ultimatePressed: false
+        });
+        this.inputReceivedAt.set(bot.id, now);
+        continue;
+      }
+      if (ally && (needsHeal || saveAlly)) {
+        this.inputs.set(bot.id, {
+          protocolVersion: PROTOCOL_VERSION, seq: bot.lastInputSeq + 1, clientTime: now,
+          moveX: 0, moveY: 0, aimAngle: Math.atan2(ally.y - bot.y, ally.x - bot.x), aimDistance: distance(bot, ally),
+          firePressed: false, abilityPressed: !bot.previousAbility, tacticalPressed: false, ultimatePressed: false
+        });
+        this.inputReceivedAt.set(bot.id, now);
+        continue;
+      }
+      if (this.mode === "5v5" && bot.hero === "medic" && canUseUltimate(bot) && !bot.previousUltimate) {
+        const { stationReach, stationRadius } = SKILL_RULES.medic;
+        const patients = [bot, ...allies].filter(p => p.hp <= p.maxHp * .65 &&
+          distance(bot, p) <= stationReach && this.isVisible(bot, p));
+        let placed = false;
+        for (const patient of patients.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)) {
+          const aimAngle = patient === bot ? bot.aimAngle : Math.atan2(patient.y - bot.y, patient.x - bot.x);
+          const aimDistance = Math.max(60, distance(bot, patient));
+          const station = this.aimPosition(bot, aimDistance, stationReach, aimAngle);
+          if (distance(patient, station) > stationRadius || !this.isVisible(station, patient)) continue;
+          this.inputs.set(bot.id, {
+            protocolVersion: PROTOCOL_VERSION, seq: bot.lastInputSeq + 1, clientTime: now,
+            moveX: 0, moveY: 0, aimAngle, aimDistance,
+            firePressed: false, abilityPressed: false, tacticalPressed: false, ultimatePressed: true
+          });
+          this.inputReceivedAt.set(bot.id, now);
+          placed = true;
+          break;
+        }
+        if (placed) continue;
+      }
+      const pack = bot.hp < bot.maxHp * .62 ? this.arena.packs.filter((p, i) =>
+        this.packReadyAt[i] <= now && distance(bot, p) < (target ? 255 : 500))
+        .sort((a, b) => distance(bot, a) - distance(bot, b))[0] : undefined;
+      const steer = (point: Vec2) => {
+        const next = this.navigation?.waypoint(bot, point, now) ?? point;
+        return normalize(next.x - bot.x, next.y - bot.y);
+      };
+      const healGoal = this.mode === "5v5" && bot.hero === "medic" ? allies.filter(p =>
+        p.hp <= p.maxHp * .72 && distance(bot, p) <= (target ? 500 : 820))
+        .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0] : undefined;
       if (!target) {
         this.botStates.delete(bot.id);
-        const movement = distance(bot, { x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2 }) > 80
-          ? normalize(WORLD_WIDTH / 2 - bot.x, WORLD_HEIGHT / 2 - bot.y)
-          : { x: 0, y: 0 };
+        const center = { x: this.arena.width / 2, y: this.arena.height / 2 };
+        let goal = center;
+        if (this.navigation) {
+          const slot = players.filter(p => p.team === bot.team).indexOf(bot);
+          const lane = slot < 2 ? -1 : slot > 2 ? 1 : 0;
+          const elapsed = ROUND_DURATION_MS + now - this.roundEndsAt;
+          const contact = allies.find(p => this.botStates.has(p.id));
+          const advance = elapsed < 10000 ? 0 : Math.sin((elapsed - 10000) / 6000) * 970;
+          goal = pack ?? healGoal ?? contact ?? { x: center.x + (bot.team ? -advance : advance),
+            y: center.y + (elapsed < 10000 ? lane * 396 : 0) };
+        }
+        const movement = distance(bot, goal) > (this.navigation ? 18 : 80)
+          ? steer(goal) : { x: 0, y: 0 };
         this.inputs.set(bot.id, {
           protocolVersion: PROTOCOL_VERSION, seq: bot.lastInputSeq + 1, clientTime: now,
           moveX: movement.x, moveY: movement.y, aimAngle: bot.aimAngle,
@@ -1160,34 +1875,73 @@ export class BattleSimulation {
         continue;
       }
       if (!state || state.targetId !== target.id) {
-        state = { targetId: target.id, spottedAt: now, nextAimAt: now, aimAngle: bot.aimAngle };
+        state = {
+          targetId: target.id, spottedAt: now, nextAimAt: now, aimAngle: bot.aimAngle,
+          observedPosition: { x: target.x, y: target.y }, observedVelocity: { x: 0, y: 0 }, observedTurn: 0
+        };
         this.botStates.set(bot.id, state);
       }
       const dx = target.x - bot.x;
       const dy = target.y - bot.y;
       const range = distance(bot, target);
+      if (behavior.lead) observeBotTarget(state, target, dt, behavior.predictTurns);
       if (now >= state.nextAimAt) {
-        state.aimAngle = normalizeAngle(Math.atan2(dy, dx) + (Math.random() * 2 - 1) * behavior.aimError);
+        const point = predictBotIntercept(bot, target, state, behavior.lead, covers, this.arena);
+        state.aimAngle = normalizeAngle(Math.atan2(point.y - bot.y, point.x - bot.x) + (Math.random() * 2 - 1) * behavior.aimError);
         state.nextAimAt = now + behavior.aimRefreshMs;
       }
-      const idealRange = bot.hero === "tank" ? 170 : bot.hero === "anchor" ? 280 : 340;
-      const movement = normalize(
+      const idealRange = bot.hero === "tank" ? 170 : bot.hero === "anchor" ? 280 : bot.hero === "siege" ? 405 : 340;
+      let movement = normalize(
         range < idealRange ? -dx + dy * 0.25 : dx,
         range < idealRange ? -dy - dx * 0.25 : dy
       );
       const aim = bot.aimAngle + clamp(angleDelta(bot.aimAngle, state.aimAngle), -behavior.turnSpeed * dt, behavior.turnSpeed * dt);
+      const safe = (dir: Vec2, length: number) => !isPit(this.arena, resolvePlayerPosition(bot, {
+        x: bot.x + dir.x * length, y: bot.y + dir.y * length
+      }, covers, this.arena));
+      if (this.navigation) {
+        if (pack) movement = steer(pack);
+        else if (healGoal && (distance(bot, healGoal) > SKILL_RULES.medic.healReach - 40 || !this.isVisible(bot, healGoal))) movement = steer(healGoal);
+        else if (range > idealRange + 60) movement = steer(target);
+        if (!safe(movement, 35)) movement = { x: 0, y: 0 };
+      }
       const contactMs = now - state.spottedAt;
       const firingMs = contactMs - behavior.reactionMs;
       const inBurst = firingMs >= 0 && firingMs % (behavior.burstMs + behavior.pauseMs) < behavior.burstMs;
       const aligned = Math.abs(angleDelta(bot.aimAngle, state.aimAngle)) < 0.25;
+      // Hard bots wait for their weapon to come on target before spending a shot.
+      const weapon = HEROES[bot.hero];
+      const fireAligned = bot.botDifficulty === "hard"
+        ? Math.abs(angleDelta(aim, state.aimAngle)) < clamp(Math.atan2(18, range) + weapon.spreadRadians / 4, 0.035, 0.18)
+        : aligned;
       const returnBeacon = bot.hero === "assault" && bot.hp < bot.maxHp * 0.7 && this.objects.some(object => object.ownerId === bot.id && object.kind === "beacon" && object.hp > 0 && object.expiresAt - now < 1900);
+      const cleanse = bot.hero === "medic" && (bot.slowUntil > now || bot.revealedUntil > now ||
+        !!ally && distance(bot, ally) <= SKILL_RULES.medic.cleanseReach && (ally.slowUntil > now || ally.revealedUntil > now));
+      let finishAbility = bot.hero === "medic" ? false : bot.hero === "escort" ? bot.hp <= bot.maxHp * .6 && bot.guard <= 10 :
+        bot.hero === "jammer" ? aligned && range < SKILL_RULES.jammer.dartReach :
+          bot.hero === "siege" ? aligned && range < SKILL_RULES.siege.reach :
+            bot.hero === "anchor" ? aligned && range < 460 : range < idealRange * 1.5;
+      let useTactical = bot.hero === "medic" ? cleanse : bot.hero === "escort" ? range < 360 : bot.hero === "jammer" ?
+        range < SKILL_RULES.jammer.pulseReach && (target.shield + target.guard > 0) :
+        bot.hero === "siege" ? range < 155 : bot.hero === "assault" || range < (bot.hero === "disruptor" ? 480 : 180);
+      if (this.navigation) {
+        const forward = { x: Math.cos(aim), y: Math.sin(aim) };
+        if (bot.hero === "assault") finishAbility &&= safe(movement.x || movement.y ? movement : forward, 174);
+        if (bot.hero === "tank") useTactical &&= safe(forward, 144);
+        if (bot.hero === "siege") useTactical &&= safe(forward, -SKILL_RULES.siege.retreat - 14);
+      }
+      const woundedAlly = !!ally && ally.hp < ally.maxHp * .72 && distance(bot, ally) <= 215;
+      const useUltimate = bot.hero === "medic" && this.mode === "5v5" ? false :
+        bot.hero === "medic" || bot.hero === "escort" ? bot.hp < bot.maxHp * .62 || woundedAlly :
+        bot.hero === "jammer" ? range < 330 : bot.hero === "siege" ? aligned && range < 435 : range < idealRange;
+      const aimDistance = bot.hero === "medic" ? 60 : bot.hero === "escort" ? clamp(range * .5, 65, 220) : clamp(range, 60, 465);
       this.inputs.set(bot.id, {
         protocolVersion: PROTOCOL_VERSION, seq: bot.lastInputSeq + 1, clientTime: now, moveX: movement.x, moveY: movement.y, aimAngle: aim,
-        aimDistance: clamp(range, 60, 420),
-        firePressed: inBurst && aligned && range <= HEROES[bot.hero].range,
-        abilityPressed: contactMs >= behavior.abilityDelayMs && (bot.hero === "anchor" ? aligned && range < 460 : range < idealRange * 1.5) && now >= bot.abilityCooldownUntil,
-        tacticalPressed: returnBeacon || contactMs >= behavior.abilityDelayMs + 700 && now >= bot.tacticalCooldownUntil && (bot.hero === "assault" || range < (bot.hero === "disruptor" ? 480 : 180)),
-        ultimatePressed: contactMs >= behavior.ultimateDelayMs && !bot.ultimateUsed && range < idealRange
+        aimDistance,
+        firePressed: inBurst && fireAligned && range <= weapon.range,
+        abilityPressed: contactMs >= behavior.abilityDelayMs && finishAbility && now >= bot.abilityCooldownUntil,
+        tacticalPressed: returnBeacon || contactMs >= behavior.abilityDelayMs + 700 && now >= bot.tacticalCooldownUntil && useTactical,
+        ultimatePressed: contactMs >= behavior.ultimateDelayMs && canUseUltimate(bot) && useUltimate
       });
       this.inputReceivedAt.set(bot.id, now);
     }
@@ -1199,7 +1953,7 @@ export class BattleSimulation {
     let winner: TeamId | null = null;
     if (!alive[0].length && !alive[1].length) {
       this.phase = "roundEnd";
-      this.roundEndsAt = now + 6000;
+      this.roundEndsAt = now + ROUND_OUTCOME_MS + INTERMISSION_MS;
       this.replayRound = true;
       this.events.push({ message: "双方同时倒下，重赛本回合" });
       return;
@@ -1207,29 +1961,84 @@ export class BattleSimulation {
     if (!alive[0].length) winner = 1;
     else if (!alive[1].length) winner = 0;
     if (winner === null && this.phase === "round" && now >= this.roundEndsAt) {
-      const health = alive.map(team => team.reduce((sum, player) => sum + player.hp, 0));
-      if (health[0] > health[1]) winner = 0;
-      else if (health[1] > health[0]) winner = 1;
+      const health = alive.map(team => team.reduce((sum, player) => sum + player.hp / player.maxHp, 0));
+      if (alive[0].length !== alive[1].length) winner = alive[0].length > alive[1].length ? 0 : 1;
+      else if (Math.abs(health[0] - health[1]) > .0001) winner = health[0] > health[1] ? 0 : 1;
       else {
         this.phase = "roundEnd";
-        this.roundEndsAt = now + 6000;
+        this.roundEndsAt = now + ROUND_OUTCOME_MS + INTERMISSION_MS;
         this.replayRound = true;
-        this.events.push({ message: "时间到，双方血量相同，重赛本回合" });
+        this.events.push({ message: "时间到，双方存活人数与剩余生命比例持平，重赛本回合" });
         return;
       }
     }
     if (winner !== null) {
       this.scores[winner] += 1;
+      this.roundWinners.push(winner);
       this.phase = this.scores[winner] >= MATCH_WINS ? "matchEnd" : "roundEnd";
-      this.roundEndsAt = now + 6000;
+      this.roundEndsAt = now + ROUND_OUTCOME_MS + (this.phase === "roundEnd" ? INTERMISSION_MS : 0);
       this.events.push({ message: winner === 0 ? "蓝队赢下回合" : "红队赢下回合" });
-      if (this.phase === "matchEnd") this.events.push({ message: winner === 0 ? "蓝队赢得比赛" : "红队赢得比赛" });
+      if (this.phase === "matchEnd") {
+        // Freeze the complete roster before visibility filtering or anyone leaving.
+        this.result = {
+          durationMs: now - this.startedAt,
+          roundWinners: [...this.roundWinners],
+          players: [...this.players.values()].map(({ id, name, team, hero, bot, kills, deaths, damage }) =>
+            ({ id, name, team, hero, bot, kills, deaths, damage: Math.round(damage) }))
+        };
+        this.events.push({ message: winner === 0 ? "蓝队赢得比赛" : "红队赢得比赛" });
+      }
     }
   }
 }
 
-export function hasLineOfSight(from: Vec2, to: Vec2, covers: MapRect[] = MAP_RECTS): boolean {
-  return !covers.some(rect => rect.kind === "high" && rayRect(from, normalize(to.x - from.x, to.y - from.y), distance(from, to), rect) !== null);
+export function wallPlacement(center: Vec2, aimAngle: number, arena: ArenaLayout, barriers: MapRect[], players: Vec2[]) {
+  const blocked = [...arena.covers, ...barriers, ...arena.fixtures.filter(f => f.kind === "gate").map(barrierFootprint)];
+  const angle = aimAngle + Math.PI / 2;
+  return [-32, 0, 32].map(offset => {
+    const point = { x: center.x + Math.cos(angle) * offset, y: center.y + Math.sin(angle) * offset };
+    const rect = barrierFootprint({ kind: "wall", ...point });
+    const valid = !players.some(p => distance(p, point) < 56) && !isPit(arena, point, 22) &&
+      !blocked.some(cover => rectsOverlap(rect, cover)) &&
+      point.x >= 40 && point.x <= arena.width - 40 && point.y >= 40 && point.y <= arena.height - 40;
+    return { ...point, valid };
+  });
+}
+
+export function fencePlacement(center: Vec2, arena: ArenaLayout, barriers: MapRect[]) {
+  const covers = [...arena.covers, ...barriers];
+  const vertices = [0, 1, 2].map(i => {
+    const angle = -Math.PI / 2 + i * Math.PI * 2 / 3;
+    return { x: clamp(center.x + Math.cos(angle) * 85, 25, arena.width - 25),
+      y: clamp(center.y + Math.sin(angle) * 85, 25, arena.height - 25), angle };
+  });
+  const occupied = vertices.some(p => isPit(arena, p, 16) || covers.some(c =>
+    p.x > c.x - 16 && p.x < c.x + c.width + 16 && p.y > c.y - 16 && p.y < c.y + c.height + 16));
+  const error = occupied ? "围栏节点需要空旷位置，请调整鼠标落点" :
+    vertices.some((p, i) => !hasLineOfSight(p, vertices[(i + 1) % 3], covers)) ? "电子围栏不能穿过高墙，请调整落点" : undefined;
+  return { vertices, error };
+}
+
+export function skillPosition(player: Vec2 & { aimAngle: number }, requested: number, maximum: number, highCovers: MapRect[], arena: ArenaLayout): Vec2 {
+  const direction = { x: Math.cos(player.aimAngle), y: Math.sin(player.aimAngle) };
+  let range = clamp(requested, 60, maximum);
+  for (const cover of highCovers) {
+    const hit = rayRect(player, direction, range, cover);
+    if (hit !== null) range = Math.min(range, Math.max(0, hit - 30));
+  }
+  let position: Vec2;
+  do {
+    position = { x: clamp(player.x + direction.x * range, 25, arena.width - 25), y: clamp(player.y + direction.y * range, 25, arena.height - 25) };
+    const occupied = isPit(arena, position, 14) || [...arena.covers, ...highCovers].some(cover => position.x > cover.x - 16 && position.x < cover.x + cover.width + 16 && position.y > cover.y - 16 && position.y < cover.y + cover.height + 16);
+    if (!occupied || range === 0) return position;
+    range = Math.max(0, range - 10);
+  } while (true);
+}
+
+export function hasLineOfSight(from: Vec2, to: Vec2, covers: MapRect[] = ARENAS.station.covers): boolean {
+  const direction = normalize(to.x - from.x, to.y - from.y);
+  const range = distance(from, to);
+  return !covers.some(rect => rect.kind === "high" && rayRect(from, direction, range, rect) !== null);
 }
 
 function normalizeAngle(angle: number): number {
@@ -1243,7 +2052,7 @@ function angleDelta(from: number, to: number): number {
   return normalizeAngle(to - from);
 }
 
-function rayCircle(origin: Vec2, direction: Vec2, center: Vec2, radius: number): number | null {
+export function rayCircle(origin: Vec2, direction: Vec2, center: Vec2, radius: number): number | null {
   const x = center.x - origin.x, y = center.y - origin.y;
   const along = x * direction.x + y * direction.y;
   const perpendicularSquared = x * x + y * y - along * along;
@@ -1251,7 +2060,7 @@ function rayCircle(origin: Vec2, direction: Vec2, center: Vec2, radius: number):
   return Math.max(0, along - Math.sqrt(Math.max(0, radius * radius - perpendicularSquared)));
 }
 
-function rayArc(origin: Vec2, direction: Vec2, center: Vec2, radius: number, facing: number, halfAngle: number, maxDistance: number): number | null {
+export function rayArc(origin: Vec2, direction: Vec2, center: Vec2, radius: number, facing: number, halfAngle: number, maxDistance: number): number | null {
   const x = center.x - origin.x, y = center.y - origin.y;
   const along = x * direction.x + y * direction.y;
   const discriminant = radius * radius - (x * x + y * y - along * along);
@@ -1265,17 +2074,41 @@ function rayArc(origin: Vec2, direction: Vec2, center: Vec2, radius: number, fac
   return null;
 }
 
-function distanceToSegment(point: Vec2, a: Vec2, b: Vec2): number {
+function nearestOnSegment(point: Vec2, a: Vec2, b: Vec2): Vec2 {
   const dx = b.x - a.x, dy = b.y - a.y;
   const amount = clamp(((point.x - a.x) * dx + (point.y - a.y) * dy) / Math.max(1, dx * dx + dy * dy), 0, 1);
-  return Math.hypot(point.x - a.x - dx * amount, point.y - a.y - dy * amount);
+  return { x: a.x + dx * amount, y: a.y + dy * amount };
+}
+
+function distanceToSegment(point: Vec2, a: Vec2, b: Vec2): number {
+  return distance(point, nearestOnSegment(point, a, b));
+}
+
+// A dash crosses the space between frames. A beacon recall only touches its destination.
+function touchesWire(target: SimPlayer, a: Vec2, b: Vec2, radius: number): boolean {
+  if (distanceToSegment(target, a, b) <= radius) return true;
+  const from = target.dashStart;
+  if (!from) return false;
+  const direction = normalize(target.x - from.x, target.y - from.y);
+  return raySegment(from, direction, distance(from, target), a, b) !== null ||
+    distanceToSegment(a, from, target) <= radius || distanceToSegment(b, from, target) <= radius;
+}
+
+export function raySegment(origin: Vec2, direction: Vec2, maxDistance: number, a: Vec2, b: Vec2): number | null {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const determinant = direction.x * dy - direction.y * dx;
+  if (Math.abs(determinant) < .0001) return null;
+  const x = a.x - origin.x, y = a.y - origin.y;
+  const along = (x * dy - y * dx) / determinant;
+  const across = (x * direction.y - y * direction.x) / determinant;
+  return along >= 0 && along <= maxDistance && across >= 0 && across <= 1 ? along : null;
 }
 
 function rectsOverlap(a: {x: number; y: number; width: number; height: number}, b: {x: number; y: number; width: number; height: number}): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
-function rayRect(origin: Vec2, direction: Vec2, maxDistance: number, rect: MapRect): number | null {
+export function rayRect(origin: Vec2, direction: Vec2, maxDistance: number, rect: MapRect): number | null {
   const xSlab = axisSlab(origin.x, direction.x, rect.x, rect.x + rect.width);
   const ySlab = axisSlab(origin.y, direction.y, rect.y, rect.y + rect.height);
   if (!xSlab || !ySlab) return null;
@@ -1292,27 +2125,43 @@ function axisSlab(origin: number, direction: number, min: number, max: number): 
   return [Math.min(first, second), Math.max(first, second)];
 }
 
-function resolveMovement(origin: Vec2, destination: Vec2, covers: MapRect[]): Vec2 {
+function overlapsPlayer(rect: MapRect, x: number, y: number): boolean {
+  const nearestX = clamp(x, rect.x, rect.x + rect.width);
+  const nearestY = clamp(y, rect.y, rect.y + rect.height);
+  return (x - nearestX) ** 2 + (y - nearestY) ** 2 < 20 ** 2;
+}
+
+// Recall ignores the path. A temporary wall can rise on the beacon after placement.
+export function recallLanding(beacon: Vec2, covers: MapRect[], arena: ArenaLayout): Vec2 | undefined {
+  if (!covers.some(rect => overlapsPlayer(rect, beacon.x, beacon.y))) return beacon;
+  for (let radius = 4; radius <= 96; radius += 4) {
+    for (let i = 0; i < 16; i++) {
+      const angle = i * Math.PI / 8;
+      const x = beacon.x + Math.cos(angle) * radius;
+      const y = beacon.y + Math.sin(angle) * radius;
+      if (x < 20 || x > arena.width - 20 || y < 20 || y > arena.height - 20) continue;
+      if (!isPit(arena, { x, y }) && !covers.some(rect => overlapsPlayer(rect, x, y))) return { x, y };
+    }
+  }
+}
+
+function resolveMovement(origin: Vec2, destination: Vec2, covers: MapRect[], arena: ArenaLayout): Vec2 {
   let x = destination.x;
   let y = origin.y;
   for (const rect of covers) {
-    const nearestX = clamp(x, rect.x, rect.x + rect.width);
-    const nearestY = clamp(y, rect.y, rect.y + rect.height);
-    if ((x - nearestX) ** 2 + (y - nearestY) ** 2 < 20 ** 2) x = origin.x;
+    if (overlapsPlayer(rect, x, y)) x = origin.x;
   }
   y = destination.y;
   for (const rect of covers) {
-    const nearestX = clamp(x, rect.x, rect.x + rect.width);
-    const nearestY = clamp(y, rect.y, rect.y + rect.height);
-    if ((x - nearestX) ** 2 + (y - nearestY) ** 2 < 20 ** 2) y = origin.y;
+    if (overlapsPlayer(rect, x, y)) y = origin.y;
   }
   return {
-    x: clamp(x, 20, WORLD_WIDTH - 20),
-    y: clamp(y, 20, WORLD_HEIGHT - 20)
+    x: clamp(x, 20, arena.width - 20),
+    y: clamp(y, 20, arena.height - 20)
   };
 }
 
-export function resolvePlayerPosition(origin: Vec2, destination: Vec2, covers: MapRect[] = MAP_RECTS): Vec2 {
+export function resolvePlayerPosition(origin: Vec2, destination: Vec2, covers: MapRect[], arena: ArenaLayout): Vec2 {
   const steps = Math.max(1, Math.ceil(distance(origin, destination) / 10));
   const increment = { x: (destination.x - origin.x) / steps, y: (destination.y - origin.y) / steps };
   let current = origin;
@@ -1321,7 +2170,8 @@ export function resolvePlayerPosition(origin: Vec2, destination: Vec2, covers: M
       x: current.x + increment.x,
       y: current.y + increment.y
     };
-    const resolved = resolveMovement(current, desired, covers);
+    const resolved = resolveMovement(current, desired, covers, arena);
+    if (isPit(arena, resolved)) return resolved;
     if (Math.abs(resolved.x - desired.x) > 0.01 && Math.abs(resolved.y - desired.y) > 0.01) break;
     current = resolved;
   }
