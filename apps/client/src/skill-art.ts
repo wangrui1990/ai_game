@@ -1,6 +1,6 @@
 import type Phaser from "phaser";
 import {
-  HEROES, ARENAS, MODES, isPit, type MapRect, SKILL_RULES, TANK_SHOCKWAVE_FORWARD_DOT, activeBarrier, skillPosition,
+  HEROES, ARENAS, MODES, RESCUE, isPit, type MapRect, SKILL_RULES, TANK_SHOCKWAVE_FORWARD_DOT, activeBarrier, skillPosition,
   hasLineOfSight, aimOffset, inSupportAim, resolvePlayerPosition, screenEnds, recallLanding,
   rayRect, rayArc, rayCircle, raySegment, wallPlacement, fencePlacement,
   type ActiveEffect, type TeamId, type BattleSnapshot, type HeroId, type PlayerInput, type Vec2
@@ -13,7 +13,7 @@ export const teamLight = (team: TeamId) => team === 0 ? 0x55eaff : 0xff536e;
 export type SkillKey = "E" | "Shift" | "Q";
 
 // Only use visible snapshot objects. Moving targets can still dodge after launch.
-function projectileDistance(origin: Vec2, dir: Vec2, range: number, snapshot: BattleSnapshot, playerId: string) {
+function projectileDistance(origin: Vec2, dir: Vec2, range: number, snapshot: BattleSnapshot, playerId: string, canFinish: boolean) {
   const team = snapshot.players.find(p => p.id === playerId)?.team;
   for (const rect of ARENAS[MODES[snapshot.mode].map].covers) {
     if (rect.kind === "high") range = rayRect(origin, dir, range, rect) ?? range;
@@ -29,7 +29,8 @@ function projectileDistance(origin: Vec2, dir: Vec2, range: number, snapshot: Ba
     }
   }
   for (const enemy of snapshot.players) {
-    if (enemy.team === team || !enemy.alive) continue;
+    if (enemy.team === team || (enemy.protectedUntil ?? 0) > snapshot.serverTime) continue;
+    if (!enemy.alive && (!canFinish || !enemy.downedUntil || enemy.downedUntil - snapshot.serverTime > RESCUE.window - RESCUE.grace)) continue;
     range = Math.min(range, rayCircle(origin, dir, enemy, 23) ?? range);
     if (enemy.hero === "tank" && enemy.shield > 0 && enemy.shieldUntil > snapshot.serverTime) {
       range = rayArc(origin, dir, enemy, 55, enemy.aimAngle, Math.PI / 3, range) ?? range;
@@ -85,7 +86,7 @@ export function drawAim(g: Graphics, x: number, y: number, hero: HeroId, input: 
   }
   if (!key || bomb || (key === "E" && (hero === "anchor" || hero === "jammer"))) {
     const reach = !key ? HEROES[hero].range : bomb ? 500 : hero === "anchor" ? 460 : SKILL_RULES.jammer.dartReach;
-    const limit = projectileDistance({ x, y }, { x: dx, y: dy }, reach, snapshot, playerId);
+    const limit = projectileDistance({ x, y }, { x: dx, y: dy }, reach, snapshot, playerId, !key || hero === "jammer");
     const length = key ? limit : Math.min(limit, input.aimDistance - 22);
     const blocked = limit < Math.min(reach, input.aimDistance - 15);
     if (!key) color = blocked ? 0xffac68 : 0xdfff83;
@@ -191,7 +192,7 @@ export function drawAim(g: Graphics, x: number, y: number, hero: HeroId, input: 
     return error ? "无法部署 · 请移至空地" : undefined;
   }
   if (ground && hero === "tank") {
-    const segments = wallPlacement(target, angle, arena, walls, snapshot.players);
+    const segments = wallPlacement(target, angle, arena, walls, snapshot.players.filter(p => p.alive || p.downedUntil));
     for (const p of segments) {
       const tint = p.valid ? color : 0xff684b;
       g.fillStyle(tint, .16).fillRect(p.x - 22, p.y - 22, 44, 44);

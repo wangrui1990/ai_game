@@ -101,6 +101,7 @@ function falcon(g: Context, skill: number, t: number) {
       if (hit === 1) circle(g, bomb, 64, 48 - 22 * phase(t, .37, .6), "#ff603844", coral, 2);
     }
     pulse(g, x, 64, 56, phase(t, .6, .91), gold);
+    if (t > .6) for (let i = 0; i < 4; i++) arc(g, x, 64, 32, i * tau / 4 - .32, i * tau / 4 + .32, gold, 3);
   }
 }
 
@@ -262,10 +263,10 @@ function medic(g: Context, skill: number, t: number) {
     const x = 266;
     circle(g, x, 64, 52, mint + "17", mint);
     marker(g, x, 64, mint);
-    let hp = .25;
-    for (const start of [.15, .4, .65]) {
-      pulse(g, x, 64, 53, phase(t, start, start + .26), mint);
-      hp += .2 * phase(t, start, start + .09);
+    let hp = .35 * phase(t, .12, .18);
+    for (const start of [.12, .26, .4, .54, .68, .82]) {
+      pulse(g, x, 64, 53, phase(t, start, start + .18), mint);
+      hp += .1 * phase(t, start, start + .09);
     }
     meter(g, ally, hp, mint);
   }
@@ -292,7 +293,8 @@ function escort(g: Context, skill: number, t: number) {
     }
     return;
   }
-  const x = skill === 0 ? 89 : 158, ally = 249;
+  const advance = skill === 2 ? 59 * phase(t, .26, .84) : 0;
+  const x = skill === 0 ? 89 : 158 + advance, ally = 249 + advance;
   const charge = phase(t, .14, .39);
   if (skill === 0 && t < .55) line(g, [x, 64, x + (ally - x) * charge, 64], ice, 4);
   if (skill === 2) pulse(g, x, 64, 125, phase(t, .1, .55), ice);
@@ -355,6 +357,7 @@ function siege(g: Context, skill: number, t: number) {
   }
   unit(g, "siege", 80, 64);
   target(g, 250);
+  if (skill === 2) t = (t * 3) % 1;
   for (const offset of skill === 0 ? [0] : [-1, 0, 1]) {
     const x = 250 + 58 * offset, radius = skill === 0 ? 46 : 32;
     const hit = .54 + offset * .17;

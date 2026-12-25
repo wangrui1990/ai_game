@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { circle, glow, gradient, polygon, surface } from "./paint";
 import { ARENAS, MODES, HEALTH_PACKS, GATE_WARNING_MS, SKILL_RULES, activeBarrier, hasLineOfSight, type ArenaObject, type MapRect, type ActiveEffect, type BattleSnapshot, type PlayerSnapshot } from "@ai-game/shared";
 import { chain, teamLight } from "./skill-art";
+import { RESCUE } from "@ai-game/shared";
 
 type Graphics = Phaser.GameObjects.Graphics;
 const TAU = Math.PI * 2;
@@ -299,7 +300,7 @@ function supportDevice(g: Graphics, object: ArenaObject, team: number, now: numb
 }
 
 const deviceDelay: Partial<Record<ArenaObject["kind"], number>> = {
-  wall: 700, trap: 500, screen: SKILL_RULES.escort.screenDelay,
+  wall: 800, trap: 500, screen: SKILL_RULES.escort.screenDelay,
   station: SKILL_RULES.medic.stationDelay, jammer: SKILL_RULES.jammer.towerDelay
 };
 
@@ -381,7 +382,26 @@ export function drawDevices(g: Graphics, snapshot: BattleSnapshot): void {
 
 // Draw from the same interpolated position and heading as the hero.
 export function drawPlayerEffects(g: Graphics, player: PlayerSnapshot, x: number, y: number, angle: number, now: number) {
+  if (player.downedUntil) {
+    const time = Math.max(0, (player.downedUntil - now) / RESCUE.window);
+    g.lineStyle(7, 0x0b1928, .88).strokeCircle(x, y, 39);
+    g.lineStyle(4, teamLight(player.team)).beginPath().arc(x, y, 39, -Math.PI / 2, (2 * time - .5) * Math.PI).strokePath();
+    if (player.rescueProgress) g.lineStyle(5, 0x76ffad).beginPath()
+      .arc(x, y, 46, -Math.PI / 2, (2 * player.rescueProgress - .5) * Math.PI).strokePath();
+    g.fillStyle(0x092432).fillCircle(x, y - 47, 14);
+    g.lineStyle(5, 0x9affde).lineBetween(x - 8, y - 47, x + 8, y - 47).lineBetween(x, y - 55, x, y - 39);
+  }
   if (!player.alive) return;
+  if ((player.protectedUntil ?? 0) > now) {
+    g.fillStyle(0x94ddff, .16).fillCircle(x, y, 44);
+    g.lineStyle(3, 0xc6f8ff, .9).strokeCircle(x, y, 44);
+  }
+  if ((player.markedUntil ?? 0) > now) {
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      g.lineStyle(5, 0xffb658).beginPath().arc(x, y, 42, a - .33, a + .33).strokePath();
+    }
+  }
   if (player.guard > 0 && player.guardUntil > now) {
     g.lineStyle(6, 0x659cff, .35).strokeCircle(x, y, 32);
     for (let i = 0; i < 6; i++) {

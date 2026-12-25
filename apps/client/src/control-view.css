@@ -1,0 +1,35 @@
+#hud .control-score {
+  min-width: 0; gap: 18px; padding: 9px 18px;
+  font: 700 29px/1 var(--display); font-variant-numeric: tabular-nums;
+}
+.control-score strong { min-width: 2.4em; text-align: center; }
+.control-score .team-0 { color: #67eaff; }
+.control-score .team-1 { color: #ff8a7e; }
+.control-zones { display: flex; gap: 5px; }
+.control-zones .zone {
+  width: 32px; height: 31px; display: grid; place-items: center; position: relative;
+  font-size: 16px; color: #c5d0dd; background: #304354; border-bottom: 2px solid currentColor;
+  clip-path: polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px);
+}
+.control-zones .zone.team-0 { color: #73eaff; background: #164658; }
+.control-zones .zone.team-1 { color: #ffa295; background: #613740; }
+.control-zones .zone.contested { color: #ffcf6b; background: #604828; }
+.control-zones .zone.locked { opacity: .43; border-bottom-style: dashed; }
+.zone i { position: absolute; left: 0; bottom: 0; height: 4px; background: currentColor; }
+.round-card .phase-label, .round-card .target-label { font-size: 11px; color: #cddde7; white-space: nowrap; }
+.round-card .phase-label { color: #ffdb92; }
+#team-ultimates, #rescue-hint {
+  position: absolute; padding: 6px 10px; border-radius: 5px; background: #081c2eee;
+  color: #ffe09e; font-size: 12px; font-weight: 700; white-space: pre;
+}
+#team-ultimates { left: 22px; top: 22px; border-left: 3px solid #ffd475; }
+#hud:has(#tactical-map:not([hidden])) #team-ultimates {
+  top: calc(29px + clamp(135px, 15vw, 220px) * .58);
+}
+#rescue-hint { left: 50%; top: 68%; transform: translateX(-50%); color: #93ffda; border: 1px solid #60c8a9; }
+.touch-layout #hud .control-score { padding: 5px 10px; gap: 7px; font-size: 19px; }
+.touch-layout .control-zones .zone { width: 21px; height: 21px; font-size: 12px; }
+.touch-layout .round-card .phase-label, .touch-layout .round-card .target-label { font-size: 9px; }
+.touch-layout #hud #team-ultimates { left: 50%; top: calc(var(--edge-t) + 56px); transform: translateX(-50%); font-size: 10px; padding: 3px 7px; }
+.touch-layout #hud:has(#incoming-damage:not([hidden])) #team-ultimates { display: none; }
+.touch-layout #rescue-hint { top: 62%; font-size: 11px; }

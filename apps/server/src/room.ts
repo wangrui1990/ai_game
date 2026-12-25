@@ -24,7 +24,7 @@ class BattleState extends Schema {
   @type("string") phase = "lobby";
   @type("string") roomCode = "";
   @type("uint8") round = 0;
-  @type(["uint8"]) scores = new ArraySchema<number>(0, 0);
+  @type(["uint16"]) scores = new ArraySchema<number>(0, 0);
   @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
 }
 

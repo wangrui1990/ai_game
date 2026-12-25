@@ -39,7 +39,7 @@
                 <button type="button" data-mode="2v2" aria-pressed="false">2v2</button>
               </div>
             </div>
-            <p class="intro">与队友并肩作战，率先拿下五个回合。</p>
+            <p class="intro">占领三处据点积累积分，阵亡后随队复活。</p>
             <div class="play-actions">
               <button id="play-online" type="button"><span><b>快速开始</b><small>在线自动匹配</small></span><i aria-hidden="true">↗</i></button>
               <button id="play-local" type="button" aria-haspopup="dialog" aria-controls="practice-dialog"><span><b>本地练习</b><small>与 9 名 AI 对战</small></span><i aria-hidden="true">›</i></button>
@@ -142,7 +142,7 @@
         <span class="section-kicker">LOCAL PRACTICE</span>
         <h2 id="practice-title">选择练习难度</h2>
         <button type="button" id="close-practice" aria-label="返回首页">×</button>
-        <p id="practice-hint">选好难度后进入首回合选人。难度仅影响敌方 AI。</p>
+        <p id="practice-hint">选好难度后选择英雄。队友倒地时，靠近并停火即可救援。</p>
         <div class="difficulty-options">
           <button class="difficulty-option" type="button" data-difficulty="easy">
             <span class="difficulty-meter" aria-hidden="true"><i></i></span>
@@ -183,7 +183,7 @@
           </header>
           <div class="result-history"><span>回合胜方</span><ol id="result-rounds"></ol></div>
           <table class="result-table" aria-label="双方全场战绩">
-            <thead><tr><th scope="col">玩家 · 最终英雄</th><th scope="col">击杀</th><th scope="col">死亡</th><th scope="col">伤害</th></tr></thead>
+            <thead><tr><th scope="col">玩家 · 最终英雄</th><th scope="col">击杀</th><th scope="col">死亡</th><th scope="col">伤害</th><th scope="col">治疗</th><th scope="col">格挡</th><th scope="col">救援</th></tr></thead>
             <tbody id="result-roster"></tbody>
           </table>
         </div>
@@ -209,6 +209,8 @@
           </div>
         </div>
         <div id="player-status" class="hud-card player-card"></div>
+        <div id="team-ultimates" hidden></div>
+        <div id="rescue-hint" hidden></div>
         <ol id="kill-feed" aria-label="击杀记录" aria-live="polite" aria-relevant="additions"></ol>
         <div id="skill-bar" aria-label="技能与冷却"></div>
         <div id="touch-controls" hidden>
@@ -233,7 +235,7 @@
         <div id="combat-status" hidden></div>
         <details id="death-recap" hidden>
           <summary>
-            <span class="recap-copy"><strong>你被击倒了</strong><small id="recap-spectator"></small></span>
+            <span class="recap-copy"><strong>你已阵亡</strong><small id="recap-spectator"></small></span>
             <span class="recap-action">队友视角</span>
           </summary>
           <div id="recap-damage"></div>

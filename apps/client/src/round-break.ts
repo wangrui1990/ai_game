@@ -1,4 +1,4 @@
-import { DEFAULT_MATCH_MODE, HEROES, INTERMISSION_MS, isPickingHeroes, type BattleSnapshot, type HeroId, type MatchMode } from "@ai-game/shared";
+import { CONTROL, DEFAULT_MATCH_MODE, HEROES, INTERMISSION_MS, isPickingHeroes, isFrontline, isSupport, type BattleSnapshot, type HeroId, type MatchMode } from "@ai-game/shared";
 import { HERO_UI, heroPortraitUrl } from "./ui-art";
 import { previewSkillKey, showSkillGuide } from "./skill-guide";
 import "./round-break.css";
@@ -105,10 +105,14 @@ export function updateRoundBreak(snapshot: BattleSnapshot, playerId: string, rec
       snapshot.roundWinner === own.team ? "胜利" : "战败";
     const first = snapshot.phase === "heroSelect";
     summary.textContent = first ? "首回合 · 准备阶段" : `第 ${snapshot.round} 回合 · ${verdict}`;
-    title.textContent = first ? "选择首回合英雄" : draw ? "选择重赛英雄" : "选择下一回合英雄";
+    title.textContent = mode === "5v5" ? "据点争夺 · 选择英雄" : first ? "选择首回合英雄" : draw ? "选择重赛英雄" : "选择下一回合英雄";
     dialog.dataset.team = String(own.team);
-    dialog.querySelector("#break-blue")!.textContent = String(snapshot.scores[0]);
-    dialog.querySelector("#break-red")!.textContent = String(snapshot.scores[1]);
+    const control = mode === "5v5";
+    dialog.classList.toggle("control-mode", control);
+    dialog.querySelector("#break-blue")!.textContent = control ?
+      `独占 ${CONTROL.capture / 1000} 秒夺点\n金色争夺时停分` : String(snapshot.scores[0]);
+    dialog.querySelector("#break-red")!.textContent = control ?
+      `${Math.floor(CONTROL.finish / 60000)}:${String(CONTROL.finish / 1000 % 60).padStart(2, "0")} 后达 ${CONTROL.target} 分\n${CONTROL.regulation / 60000} 分钟比积分` : String(snapshot.scores[1]);
     highlight(own.hero);
     if (opening) dialog.showModal();
     tickRoundClock();
@@ -122,6 +126,10 @@ export function updateRoundBreak(snapshot: BattleSnapshot, playerId: string, rec
   squad.hidden = !large;
   duo.hidden = large;
   if (large) {
+    const picks = [own, ...allies].map(p => p.hero);
+    const missing = [!picks.some(isFrontline) && "前排", !picks.some(isSupport) && "辅助"].filter(Boolean);
+    const advice = missing.length ? "建议补充" + missing.join("、") : "前排与辅助已就位";
+    if (summary.textContent !== advice) summary.textContent = advice;
     const key = JSON.stringify(allies.map(p => [p.name, p.hero, p.connected, p.roundReady]));
     if (key !== lineup) {
       lineup = key;

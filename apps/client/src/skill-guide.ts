@@ -10,7 +10,7 @@ const matchups: Record<HeroId, string> = {
   tank: "用霰弹压制贴脸的游隼。断频靠近时，留意破盾脉冲。",
   disruptor: "绊线能截住游隼的折跃。提防辉羽净化和余烬拆网。",
   anchor: "把辉羽钩出修复阵。先绕过霁盾的拦截幕再出钩。",
-  medic: "净化能解织网的减速和扫描。断频的抑疗要等它结束。",
+  medic: "靠近倒地队友停火 0.85 秒即可救起。用修复阵解除抑疗。",
   escort: "展开拦截幕挡住锚爪的钩索。断频能削甲，余烬能拆幕。",
   jammer: "压制辉羽的治疗，削弱霁盾和铁壁。提防游隼绕后。",
   siege: "优先炸掉织网的节点和辉羽的修复阵。留滑步躲钩或拉开游隼。"
@@ -20,27 +20,27 @@ const hints: Partial<Record<HeroId, [string, string, string]>> = {
   escort: [
     "为瞄准的队友提供 32 点护甲，持续 2.2 秒。未瞄准队友时给自己。护甲不叠加。",
     "展开可穿行的拦截幕，持续 3 秒，能拦截敌方子弹和钩索。屏障只有 52 点耐久。",
-    "给自己和附近队友各提供 48 点护甲，持续 2.85 秒。与护航甲只保留较高值。"
+    "自己和附近队友获得 48 点护甲和 22% 移速加成，持续 4.5 秒。护甲不叠加。"
   ],
   assault: [
     "沿移动方向短距突进，静止时朝瞄准方向突进。可连续使用两次。",
     "原地留下信标，3 秒内再次使用即可穿墙返回，不恢复生命值。信标可被击毁。",
-    "向前投掷爆弹，命中后黏住敌人，0.8 秒后爆炸，对附近敌人造成伤害。"
+    "黏附 0.8 秒后爆炸。命中者暴露 4 秒，受到的普攻与普通技能伤害提高 20%。"
   ],
   tank: [
     "正面护盾持续 3 秒，最多吸收 150 点伤害。举盾时不能射击，再按收盾。",
-    "向瞄准方向冲撞，击退前方近处的敌人，使其减速 0.5 秒。",
-    "在目标位置升起可击毁的墙体，阻挡双方移动与射击，持续 3 秒。"
+    "向瞄准方向冲撞，击退前方近处的敌人，使其减速 0.8 秒。",
+    "0.8 秒后升起一道可击毁的墙，阻挡移动与射击 5 秒。升起时附近友军获得 26 点护甲。"
   ],
   disruptor: [
-    "布下绊线，触发后使敌人减速 1 秒并暴露位置 2 秒。最多同时设置两条。",
+    "布下绊线，触发后使敌人减速 1.3 秒并暴露位置 2 秒。最多同时设置两条。",
     "扫描前方扇形区域，穿透掩体，为全队揭示敌人位置 3 秒。",
-    "部署三角围栏，触碰电网的敌人会受伤并减速。摧毁节点可以打开缺口。"
+    "部署持续 5 秒的围栏。触网者受伤、减速并暴露位置。摧毁节点可打开缺口。"
   ],
   anchor: [
     "朝瞄准方向射出钩索，将命中的敌人拉向自己，并短暂减速。",
-    "释放扇形冲击波，推开身前的敌人，使其减速 0.5 秒。",
-    "绞盘启动时将范围内的敌人向中心拉拽一次并造成伤害，随后持续减速。"
+    "释放扇形冲击波，推开身前的敌人，使其减速 0.8 秒。",
+    "预警 0.8 秒后聚拢敌人，持续减速 4.2 秒。配合余烬的轨道齐射封锁据点。"
   ]
 };
 
@@ -57,7 +57,7 @@ function skillHint(hero: HeroId, index: number, mode: MatchMode): string {
   if (hero === "medic") return [
     `为瞄准的受伤队友恢复 ${healingAmount(mode, medic.heal)} 点生命。不能自疗，未命中或队友满血时不消耗冷却。`,
     "立即清除自己与附近队友的减速和暴露标记。无法解除抑疗。",
-    `放置可击毁的修复阵，启动后分 ${medic.stationPulses} 次治疗阵内友方，每次恢复 ${healingAmount(mode, medic.stationHeal)} 点生命，包括自己。`
+    `修复阵发出 ${medic.stationPulses} 次脉冲。每次救起阵内倒地队友，净化站立友军并回复 ${healingAmount(mode, medic.stationHeal)} 点生命。可被击毁。`
   ][abilityIndex];
   if (hero === "jammer") return [
     `发射可躲避的飞镖，命中造成 ${playerDamage(mode, jammer.dartDamage)} 点伤害，并使目标受到的治疗降低 60%，持续 2.8 秒。`,
@@ -67,7 +67,7 @@ function skillHint(hero: HeroId, index: number, mode: MatchMode): string {
   if (hero === "siege") return [
     `标记落点，0.75 秒后对圈内敌人造成 ${playerDamage(mode, siege.damage)} 点伤害，对装置造成 54 点伤害。及时出圈可躲避。`,
     "向瞄准方向的反方向滑步，短暂延迟开火。遇到掩体会停下。",
-    `向扇形分布的 3 个落点依次炮击。每发造成 ${playerDamage(mode, siege.salvoDamage)} 点伤害，对装置造成 34 点伤害。预警圈会提前出现。`
+    `向扇形区域连续炮击 3 轮。每轮对同一英雄最多造成 ${playerDamage(mode, siege.salvoDamage)} 点伤害。看准预警圈撤离。`
   ][abilityIndex];
   return hints[hero]![abilityIndex];
 }
@@ -143,7 +143,7 @@ function selectSkill(index: number) {
   }
   description.textContent = skillHint(hero, index, mode);
   matchup.textContent = index === 3
-    ? `每回合从 0 开始，每秒 +${ULTIMATE_ENERGY.perSecond}。命中、治疗和格挡可加快充能。`
+    ? `每秒 +${ULTIMATE_ENERGY.perSecond[mode]}%，命中、治疗和格挡加速。${mode === "5v5" ? "复活保留能量。" : "不换英雄跨回合保留最多 75%。"}`
     : matchups[hero];
   buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
   elapsed = paused ? duration * stills[hero][skill] : 0;

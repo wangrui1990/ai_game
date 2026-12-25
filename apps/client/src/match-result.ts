@@ -37,7 +37,7 @@ function playerRow(player: MatchResult["players"][number], viewerId: string) {
   }
   label.append(fighter);
   row.append(label);
-  for (const number of [player.kills, player.deaths, player.damage]) {
+  for (const number of [player.kills, player.deaths, player.damage, player.healing, player.blocked, player.rescues]) {
     row.insertCell().textContent = String(number);
   }
   return row;
@@ -48,17 +48,19 @@ export function showMatchResult(snapshot: BattleSnapshot, playerId: string, mode
   const result = snapshot.result;
   const own = snapshot.players.find(p => p.id === playerId);
   const [blue, red] = snapshot.scores;
-  const winner = blue > red ? 0 : 1;
+  const winner = blue === red ? null : blue > red ? 0 : 1;
   const won = own?.team === winner;
-  dialog.dataset.outcome = won ? "win" : "loss";
-  title.textContent = won ? "胜利" : "战败";
+  dialog.dataset.outcome = winner === null ? "draw" : won ? "win" : "loss";
+  title.textContent = winner === null ? "平局" : won ? "胜利" : "战败";
   dialog.querySelector("#result-blue")!.textContent = String(blue);
   dialog.querySelector("#result-red")!.textContent = String(red);
   const seconds = result ? Math.floor(result.durationMs / 1000) : 0;
   const time = result ? " · " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") : "";
-  info.textContent = mode + " · " + (blue + red) + " 回合" + time;
+  const finish = snapshot.control?.finish;
+  const reason = finish ? { domination: "压制结算", points: "据点达标", time: "时间到", draw: "同分" }[finish] : (blue + red) + " 回合";
+  info.textContent = mode + " · " + reason + time;
   againInfo.textContent = online ? "再来一局将重新匹配" : "沿用当前难度，重新选择英雄";
-  dialog.querySelector<HTMLElement>(".result-history")!.hidden = !result;
+  dialog.querySelector<HTMLElement>(".result-history")!.hidden = !result || snapshot.mode === "5v5";
   dialog.querySelector<HTMLElement>(".result-table")!.hidden = !result;
   rounds.replaceChildren();
   roster.replaceChildren();

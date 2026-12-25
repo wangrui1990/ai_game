@@ -261,7 +261,8 @@ export class HeroVisual {
       .setRotation(facing + turn * .38);
     const falling = !player.alive && this.damage?.label === "坠入裂谷";
     this.container.setScale(falling ? 1 - fall * .94 : 1)
-      .setAlpha(player.alive ? 1 : falling ? 1 - fall : .84 - fall * .54);
+      .setAlpha(player.alive ? 1 : player.downedUntil ? .74 : falling ? 1 - fall : .84 * (1 - fall));
+    this.health.setVisible(player.alive);
     this.container.setRotation(falling ? fall * Math.PI : 0);
     this.shadow.setAlpha(.96 - Math.max(0, lift) * .03).setDisplaySize(84 + lift * 1.1, 65 + lift * .7);
     this.heading.setY(-lift).setRotation(facing).setVisible(player.alive);

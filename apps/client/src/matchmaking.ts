@@ -98,9 +98,8 @@ export function rosterKey(seats: RoomPlayer<Seat>[]) {
 
 // Only players seeking a match use this private, protocol-specific directory.
 async function openDirectory(game: IuiuGameClient, mode: MatchMode, progress?: Progress): Promise<Directory> {
-  // Terrain is local to each client. Keep the old 5v5 deck out of this queue
-  // without splitting players on the unchanged 2v2 map.
-  const layout = mode === "5v5" ? "5V5R2" : "2V2";
+  // The protocol also versions the collision layout simulated by each client.
+  const layout = mode.toUpperCase();
   // Joining a missing code implicitly creates a public room. Reusing a fixed
   // code via create keeps the directory private even after it expires.
   const code = await reserveRoom(game, {

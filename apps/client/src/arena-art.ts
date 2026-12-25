@@ -10,6 +10,11 @@ const clear = "#00000000";
 const cyan = "#44dfff";
 const coral = "#ff806e";
 
+// Bake the deck once near the camera's pixel density. Keep the larger map below 7 MP.
+function deckSurface(arena: ArenaLayout): Context {
+  return surface(arena.width, arena.height, arena.id === "rift" ? 1.25 : 1.5);
+}
+
 function stencil(ctx: Context, text: string, x: number, y: number, size: number, color: string): void {
   ctx.font = `bold ${size}px Bahnschrift, Arial, sans-serif`;
   ctx.textAlign = "center"; ctx.fillStyle = color;
@@ -28,6 +33,7 @@ function grain(ctx: Context): void {
   }
   tile.putImageData(image, 0, 0);
   ctx.save();
+  ctx.resetTransform();
   ctx.fillStyle = ctx.createPattern(tile.canvas, "repeat")!;
   ctx.globalCompositeOperation = "overlay"; ctx.globalAlpha = .058;
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -292,8 +298,9 @@ function cover(ctx: Context, rect: MapRect): void {
 
   const shadow = high ? (tower ? 56 : 35) : 15;
   ctx.save();
-  ctx.shadowColor = "#020817bd"; ctx.shadowBlur = high ? 12 : 7;
-  ctx.shadowOffsetX = shadow * .5; ctx.shadowOffsetY = shadow * .72;
+  const scale = ctx.getTransform().a;
+  ctx.shadowColor = "#020817bd"; ctx.shadowBlur = (high ? 12 : 7) * scale;
+  ctx.shadowOffsetX = shadow * .5 * scale; ctx.shadowOffsetY = shadow * .72 * scale;
   plate(ctx, 0, 0, w, h, 5, "#061120");
   ctx.restore();
   glow(ctx, w * .58, h + 3, w * .75, high ? 24 : 13, "#060d19a0");
@@ -426,6 +433,10 @@ function chasm(ctx: Context, pit: Bounds): void {
   for (const y of [31, 38]) line(ctx, [0, y, 66, y + 14, 162, y + 22, w, y - 4], "#060a12", 3);
   ctx.restore();
   plate(ctx, 0, 0, w, h, 6, "#04061070", "#ff552f", 5);
+  for (const x of [0, w]) {
+    line(ctx, [x, 18, x, h - 18], "#ff9653", 2);
+    for (const y of [23, h - 23]) line(ctx, [x, y - 9, x, y + 9], "#ffdfab", 4);
+  }
   for (const y of [-10, h + 2]) {
     for (let x = 3; x < w - 12; x += 16) {
       polygon(ctx, [x, y, x + 8, y, x + 13, y + 8, x + 5, y + 8], "#ff6c39");
@@ -459,7 +470,7 @@ function riftDeck(ctx: Context, arena: ArenaLayout): void {
 
 export function createArenaCanvas(arena: ArenaLayout): HTMLCanvasElement {
   if (backdrop?.id === arena.id) return backdrop.canvas;
-  const ctx = surface(arena.width, arena.height);
+  const ctx = deckSurface(arena);
   floor(ctx, arena.width, arena.height);
   if (arena.id === "rift") riftDeck(ctx, arena);
   else {
@@ -478,19 +489,64 @@ export function createArenaCanvas(arena: ArenaLayout): HTMLCanvasElement {
 
 const riftTexture = "arena-rift-v2";
 
-// The source contains the plan view. Reuse each machine's painted top and build
-// its front face down to the collision footprint once, at the source resolution.
+// Trace the deck's painted wayfinding at the same resolution as the obstacles.
+function riftMarkings(ctx: Context, arena: ArenaLayout): void {
+  ctx.save();
+  ctx.translate(arena.width / 2, arena.height / 2);
+  for (const radius of [34, 71, 124, 175, 229]) {
+    circle(ctx, 0, 0, radius, clear, "#16325483", 3);
+    circle(ctx, 0, 0, radius - 2, clear, "#b5f8ff85", 1.5);
+  }
+  for (let i = 0; i < 4; i++) {
+    arc(ctx, 0, 0, 114, .39, 1.18, "#bcfff6a8", 3);
+    for (let j = 0; j < 9; j++) {
+      const angle = .42 + j * .09;
+      arc(ctx, 0, 0, 78, angle, angle + .045, "#80e6ed99", 6);
+    }
+    ctx.rotate(Math.PI / 2);
+  }
+  function arrows(x: number, y: number, angle: number): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    for (const dx of [-8, 8]) {
+      const points = [dx - 5, -13, dx + 6, 0, dx - 5, 13];
+      line(ctx, points, "#193447cc", 11);
+      line(ctx, points, "#a4ffee", 6);
+    }
+    ctx.restore();
+  }
+  for (const side of [-1, 1]) {
+    const towardCenter = side === -1 ? 0 : Math.PI;
+    arrows(side * 123, 0, towardCenter);
+    arrows(0, side * 123, towardCenter + Math.PI / 2);
+    arrows(side * 905, 0, towardCenter);
+    for (const sign of [-1, 1]) {
+      arrows(side * 515, sign * 540, towardCenter);
+      arrows(side * 363, sign * 327, sign * Math.PI / 2);
+    }
+  }
+  ctx.restore();
+}
+
+// Only machine tops are sampled from the artwork. Build faces, low walls and
+// drop-offs at deck resolution directly from their collision footprints.
 function raisedRift(image: HTMLImageElement | HTMLCanvasElement, arena: ArenaLayout): HTMLCanvasElement {
-  const ctx = surface(image.width, image.height);
-  ctx.drawImage(image, 0, 0);
-  const scale = image.width / arena.width;
-  ctx.scale(scale, scale);
+  const ctx = deckSurface(arena);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(image, 0, 0, arena.width, arena.height);
+  riftMarkings(ctx, arena);
+  const scale = ctx.getTransform().a;
+  const sourceScale = image.width / arena.width;
   for (const rect of arena.covers) {
     const { x, y, width: w, height: h } = rect;
     if (!x || !y || x + w === arena.width || y + h === arena.height) continue;
-    const high = rect.kind === "high";
+    if (rect.kind === "low") {
+      cover(ctx, rect);
+      continue;
+    }
     const { rise, face } = coverGeometry(rect);
-    const cut = high ? 9 : 5;
+    const cut = 9;
     const top = h - face;
     ctx.save();
     ctx.translate(x, y);
@@ -507,45 +563,24 @@ function raisedRift(image: HTMLImageElement | HTMLCanvasElement, arena: ArenaLay
       plate(ctx, sx, top + 1, 9, face - 5, 2, "#465975", "#0a1629", 2);
       line(ctx, [sx + 2, top + 3, sx + 2, h - 9], "#9eb6cf", 2);
     }
-    if (high) {
-      for (let i = 23; i < w - 18; i += 12) {
-        line(ctx, [i, top + 4, i - 5, h - 14], "#0c192b", 6);
-        line(ctx, [i + 3, top + 5, i - 2, h - 13], "#5c7890", 2);
-      }
+    for (let i = 23; i < w - 18; i += 12) {
+      line(ctx, [i, top + 4, i - 5, h - 14], "#0c192b", 6);
+      line(ctx, [i + 3, top + 5, i - 2, h - 13], "#5c7890", 2);
     }
-    const lamp = high ? "#84e3ff" : "#ffbe42";
+    const lamp = "#84e3ff";
     const half = Math.min(w * .24, 26);
     glow(ctx, w / 2, h - 5, half * 1.6, 12, lamp + "80");
     line(ctx, [w / 2 - half, h - 6, w / 2 + half, h - 6], lamp, 4);
-    plate(ctx, 0, -rise, w, h + rise, cut, clear, high ? "#cfe7ff" : "#ffc551", 2);
+    plate(ctx, 0, -rise, w, h + rise, cut, clear, "#cfe7ff", 2);
     ctx.beginPath();
     ctx.roundRect(0, -rise, w, top + rise, cut);
     ctx.clip();
-    ctx.drawImage(image, x * scale, y * scale, w * scale, h * scale, 0, -rise, w, top + rise);
+    ctx.drawImage(image, x * sourceScale, y * sourceScale, w * sourceScale, h * sourceScale, 0, -rise, w, top + rise);
+    plate(ctx, 4, 4 - rise, w - 8, top + rise - 8, cut - 2, clear, "#132335cc", 3);
     ctx.restore();
-    plate(ctx, x, y - rise, w, top + rise, cut, clear, high ? "#ecf9ff" : "#ffd165", 3);
+    plate(ctx, x, y - rise, w, top + rise, cut, clear, "#ecf9ff", 3);
   }
-  for (const { x, y, width: w, height: h } of arena.pits) {
-    ctx.save();
-    ctx.translate(x, y);
-    polygon(ctx, [4, 5, w - 4, 5, w - 24, 28, 24, 28],
-      gradient(ctx, 0, 5, 0, 28, "#853837", "#271322", "#0b0814"));
-    for (let dx = 17; dx < w - 10; dx += 19) {
-      line(ctx, [dx, 6, dx + (w / 2 - dx) * .28, 28], "#120c17", 7);
-      line(ctx, [dx - 1, 7, dx + 3, 7], "#ff995a", 3);
-    }
-    for (const side of [-1, 1]) {
-      const edge = side < 0 ? 4 : w - 4;
-      const inset = edge - side * 20;
-      polygon(ctx, [edge, 5, inset, 28, inset, h - 25, edge, h - 6],
-        gradient(ctx, edge, 0, inset, 0, "#57252d", "#100b19"));
-      for (let dy = 28; dy < h; dy += 31) {
-        line(ctx, [edge, dy, inset, 24 + dy * .73], "#100e1a", 5);
-        line(ctx, [edge, dy + 2, edge - side * 6, dy + 4], "#ff653e", 2);
-      }
-    }
-    ctx.restore();
-  }
+  for (const pit of arena.pits) chasm(ctx, pit);
   return ctx.canvas;
 }
 
@@ -560,12 +595,14 @@ export function installArenaBackdrop(scene: Phaser.Scene, arena: ArenaLayout): v
     if (!scene.textures.exists(key) && (source instanceof HTMLImageElement || source instanceof HTMLCanvasElement)) {
       scene.textures.addCanvas(key, raisedRift(source, arena));
     }
-    scene.add.image(0, 0, scene.textures.exists(key) ? key : riftTexture).setOrigin(0).setDisplaySize(arena.width, arena.height).setDepth(-10);
-    return;
+    if (scene.textures.exists(key)) {
+      scene.add.image(0, 0, key).setOrigin(0).setDisplaySize(arena.width, arena.height).setDepth(-10);
+      return;
+    }
   }
   const key = "arena-" + arena.id;
   if (!scene.textures.exists(key)) scene.textures.addCanvas(key, createArenaCanvas(arena));
-  scene.add.image(0, 0, key).setOrigin(0).setDepth(-10);
+  scene.add.image(0, 0, key).setOrigin(0).setDisplaySize(arena.width, arena.height).setDepth(-10);
   if (!scene.textures.exists("turbine")) scene.textures.addCanvas("turbine", createTurbineCanvas());
   const animate = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const mount of turbineMounts(arena)) {

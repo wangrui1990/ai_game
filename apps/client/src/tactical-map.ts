@@ -1,4 +1,4 @@
-import { ARENAS, MODES, activeBarrier, type BattleSnapshot } from "@ai-game/shared";
+import { ARENAS, MODES, ZONES, CONTROL, activeBarrier, type BattleSnapshot } from "@ai-game/shared";
 
 const map = document.querySelector<HTMLCanvasElement>("#tactical-map")!;
 const ctx = map.getContext("2d")!;
@@ -35,7 +35,28 @@ export function drawTacticalMap(snapshot: BattleSnapshot, viewer: string) {
     ctx.fillRect(pack.x-r, pack.y-14, r*2, 28);
     ctx.fillRect(pack.x-14, pack.y-r, 28, r*2);
   }
+  snapshot.control?.zones.forEach((zone, i) => {
+    const { x, y, radius, label } = ZONES[i];
+    const locked = i === 1 && snapshot.serverTime - snapshot.control!.startedAt < CONTROL.open;
+    const color = locked ? "#677787" : zone.contested ? "#ffd26f" : ["#45e5ff", "#ff8373", "#d8edf7"][zone.owner ?? 2];
+    ctx.fillStyle = color + "36";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 15;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.font = "bold 138px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText(label, x, y + 65);
+  });
   for (const p of snapshot.players) {
+    if (p.downedUntil) {
+      ctx.fillStyle = p.team === snapshot.players.find(ally => ally.id === viewer)?.team ? "#98ffcb" : "#ff7169";
+      ctx.fillRect(p.x - 55, p.y - 16, 110, 32);
+      ctx.fillRect(p.x - 16, p.y - 55, 32, 110);
+    }
     if (!p.alive) continue;
     ctx.save();
     ctx.translate(p.x, p.y);

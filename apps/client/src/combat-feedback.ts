@@ -17,7 +17,6 @@ export class CombatFeedbackView {
   private lastConfirm: CombatFeedback | null = null;
   private lastControl: CombatFeedback | null = null;
   private roundStamp = 0;
-  private previousViewerAlive: boolean | null = null;
   private readonly flash = document.querySelector<HTMLElement>("#damage-flash")!;
   private readonly incoming = document.querySelector<HTMLElement>("#incoming-damage")!;
   private readonly confirmation = document.querySelector<HTMLElement>("#hit-confirm")!;
@@ -34,7 +33,6 @@ export class CombatFeedbackView {
     this.recap.open = false;
     this.recap.classList.remove("recap-arrival");
     this.recap.hidden = true;
-    this.previousViewerAlive = null;
     this.flash.style.opacity = "0";
     this.incoming.hidden = this.confirmation.hidden = this.status.hidden = true;
   }
@@ -51,6 +49,9 @@ export class CombatFeedbackView {
     }
     const viewer = snapshot.players.find(player => player.id === viewerId);
     if (!viewer) return;
+    if (viewer.alive && !this.recap.hidden) {
+      this.history = []; this.lastHit = null; this.lastConfirm = null; this.lastControl = null;
+    }
     for (const event of snapshot.combat) {
       if (this.seen.has(event.id)) continue;
       this.seen.set(event.id, event.expiresAt);
@@ -63,7 +64,7 @@ export class CombatFeedbackView {
       if (event.targetId === viewerId && event.kind === "control") this.lastControl = event;
       if (now - event.startedAt > 950 || this.labels.size >= 70) continue;
       let text = "", color = "#ffffff";
-      if (event.kind === "damage") { text = event.label === "坠入裂谷" ? event.label : `−${amountText(event.amount)}`; color = event.targetTeam === viewer.team ? "#ff897a" : event.sourceId === viewerId ? "#ffe495" : "#f4d4bd"; }
+      if (event.kind === "damage") { text = event.label === "坠入裂谷" || !event.amount ? event.label : `−${amountText(event.amount)}`; color = event.targetTeam === viewer.team ? "#ff897a" : event.sourceId === viewerId ? "#ffe495" : "#f4d4bd"; }
       if (event.kind === "heal") { text = `+${amountText(event.amount)}`; color = event.team === viewer.team ? "#9dffd3" : "#b5e6d0"; }
       if (event.kind === "block") { text = `护盾 ${amountText(event.shieldAmount)}`; color = "#9be8ff"; }
       if (event.kind === "control" || event.kind === "destroy") { text = event.label; color = "#e5c3ff"; }
@@ -124,7 +125,7 @@ export class CombatFeedbackView {
     const hitAge = this.lastHit ? now - this.lastHit.startedAt : Infinity;
     this.flash.classList.toggle("shield-impact", this.lastHit?.kind === "block" && hitAge < 420);
     this.flash.style.opacity = String(hitAge < 420 ? (1 - hitAge / 420) * 0.65 : viewer.alive && viewer.hp / viewer.maxHp < 0.3 ? 0.18 : 0);
-    const incomingVisible = viewer.alive && this.lastHit && hitAge < 2800;
+    const incomingVisible = viewer.alive && this.lastHit && !this.lastHit.lethal && hitAge < 2800;
     this.incoming.hidden = !incomingVisible;
     if (incomingVisible && this.lastHit) {
       const angle = Math.atan2((this.lastHit.fromY - this.lastHit.y) * DECK_SCALE_Y, this.lastHit.fromX - this.lastHit.x);
@@ -134,8 +135,11 @@ export class CombatFeedbackView {
       if (this.incoming.innerHTML !== markup) this.incoming.innerHTML = markup;
     }
     this.confirmation.hidden = !viewer.alive || !this.lastConfirm || now - this.lastConfirm.startedAt > 650;
-    if (!this.confirmation.hidden && this.lastConfirm) this.confirmation.textContent = this.lastConfirm.kind === "block" ? "◇ 护盾命中" : this.lastConfirm.kind === "destroy" ? "✕ 装置摧毁" : `${this.lastConfirm.lethal ? "✕ 击倒" : "✕ 命中"} ${amountText(this.lastConfirm.amount)}`;
+    if (!this.confirmation.hidden && this.lastConfirm) this.confirmation.textContent = this.lastConfirm.kind === "block" ? "◇ 护盾命中" : this.lastConfirm.kind === "destroy" ? "✕ 装置摧毁" : this.lastConfirm.lethal ? "✕ 淘汰" : `✕ 命中 ${amountText(this.lastConfirm.amount)}`;
     const controls = [
+      (viewer.protectedUntil ?? 0) > now ? "复活保护" : "",
+      (viewer.rallyUntil ?? 0) > now ? "共振加速" : "",
+      (viewer.markedUntil ?? 0) > now ? "追猎易伤" : "",
       viewer.slowUntil > now ? "减速中" : "", viewer.revealedUntil > now ? "已被揭示" : "",
       viewer.healingReducedUntil > now ? "治疗降低 60%" : "",
       viewer.guardUntil > now && viewer.guard > 0 ? "护甲 " + Math.ceil(viewer.guard) : "",
@@ -143,8 +147,8 @@ export class CombatFeedbackView {
     ].filter(Boolean);
     this.status.hidden = !viewer.alive || controls.length === 0;
     this.status.textContent = controls.join(" · ");
-    const spectating = snapshot.phase === "round" && !viewer.alive;
-    if (spectating && this.previousViewerAlive !== false) {
+    const spectating = snapshot.phase === "round" && !viewer.alive && !viewer.downedUntil;
+    if (spectating && this.recap.hidden) {
       this.recap.classList.remove("recap-arrival");
       void this.recap.offsetWidth;
       this.recap.classList.add("recap-arrival");
@@ -153,15 +157,16 @@ export class CombatFeedbackView {
       this.recap.open = false;
       this.recap.classList.remove("recap-arrival");
     }
-    this.previousViewerAlive = viewer.alive;
     this.recap.hidden = !spectating;
     if (spectating) {
-      const spectator = follow ? `观战 · ${follow.name}` : "等待下一回合";
+      const spectator = viewer.respawnAt ? `${Math.max(0, Math.ceil((viewer.respawnAt - now) / 1000))} 秒后复活 · 大招保留 ${viewer.ultimateEnergy}%` :
+        follow ? `观战 · ${follow.name}` : "等待下一回合";
       if (this.recapSpectator.textContent !== spectator) this.recapSpectator.textContent = spectator;
     }
     if (spectating && this.recap.open) {
       const groups = new Map<string, { name: string; label: string; amount: number }>();
       for (const event of this.history) {
+        if (!event.amount) continue;
         const key = `${event.sourceId}/${event.label}`;
         const group = groups.get(key) ?? { name: event.sourceName, label: event.label, amount: 0 };
         group.amount += event.amount; groups.set(key, group);

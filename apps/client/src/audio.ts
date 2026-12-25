@@ -188,6 +188,10 @@ class AudioDirector {
     if (phase === "roundEnd" || phase === "matchEnd") this.play("down", .5, 3);
   }
 
+  ultimateReady() {
+    if (this.active && this.phase === "round") this.play("confirm", .55, 3);
+  }
+
   playCombat(event: CombatFeedback, viewerId: string) {
     if (!this.active || this.phase !== "round") return;
     const mine = event.sourceId === viewerId;
@@ -204,6 +208,10 @@ class AudioDirector {
       const weapon = event.label === WEAPON_NAMES[event.sourceHero];
       const index = weapon ? 0 : SKILL_NAMES[event.sourceHero].indexOf(event.label) + 1;
       if (!weapon && !index) return;
+      if (index === 3) {
+        this.play(heroSounds[event.sourceHero][index], mine ? .84 : .58, 4);
+        return;
+      }
       this.play(heroSounds[event.sourceHero][index], mine ? (weapon ? .48 : .68) : (weapon ? .13 : .22), mine ? (weapon ? 2 : 3) : 1);
     }
   }

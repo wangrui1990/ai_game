@@ -1,4 +1,5 @@
 import { drawTacticalMap } from "./tactical-map";
+import { ControlView, controlScore, controlClock } from "./control-view";
 import Phaser from "phaser";
 import { Client, type Room } from "@colyseus/sdk";
 import { HERO_PRESENTATION, HeroVisual, installArenaArt } from "./art";
@@ -32,6 +33,7 @@ import {
   ULTIMATE_ENERGY,
   isPickingHeroes,
   maxHealth,
+  movementSpeed,
   skillCooldownMs,
   resolvePlayerPosition,
   type BotDifficulty,
@@ -90,6 +92,8 @@ modeButtons.forEach(button => button.addEventListener("click", () => {
   const arena = ARENAS[MODES[matchMode].map];
   modeButtons.forEach(el => el.setAttribute("aria-pressed", String(el === button)));
   document.querySelector("#play-title")!.textContent = arena.name;
+  document.querySelector(".intro")!.textContent = matchMode === "5v5" ?
+    "占领三处据点积累积分，阵亡后随队复活。" : "与队友并肩作战，率先拿下五个回合。";
   document.querySelector(".play-heading .section-kicker")!.textContent = matchMode === "5v5" ? "RIFT JUNCTION" : "ORBITAL ARENA";
   document.querySelector(".lobby-label")!.textContent = arena.name + " · " + matchMode + " 英雄对决";
   document.querySelector("#play-local small")!.textContent = "与 " + (MODES[matchMode].players - 1) + " 名 AI 对战";
@@ -164,9 +168,7 @@ function predictMovement(position: {x: number; y: number}, input: PlayerInput, p
   if (!player.alive || snapshot.phase !== "round") return { x: player.x, y: player.y };
   const length = Math.hypot(input.moveX, input.moveY);
   if (length === 0) return position;
-  const slow = player.slowUntil > snapshot.serverTime ? 0.4 : 1;
-  const shieldSpeed = player.hero === "tank" && player.shield > 0 && player.shieldUntil > snapshot.serverTime ? 0.55 : 1;
-  const speed = HEROES[player.hero].moveSpeed / 30 * slow * shieldSpeed;
+  const speed = movementSpeed(player, snapshot.serverTime) / 30;
   const layout = ARENAS[MODES[snapshot.mode].map];
   const barriers = snapshot.objects
     .map(object => activeBarrier(object, snapshot.serverTime))
@@ -220,7 +222,7 @@ function updateBotOffer(snapshot: BattleSnapshot) {
     if (fillDialog.open) fillDialog.close();
     return;
   }
-  const message = `已等待 ${BOT_FILL_WAIT_MS / 1000} 秒。任一玩家确认后，将补入 ${missing} 名标准难度 AI，全房进入首回合选人。`;
+  const message = `已等待 ${BOT_FILL_WAIT_MS / 1000} 秒。任一玩家确认后，将补入 ${missing} 名标准难度 AI，全房进入选人。`;
   if (fillDescription.textContent !== message) fillDescription.textContent = message;
   if (!fillOffered) {
     fillOffered = true;
@@ -342,7 +344,7 @@ async function reconnectRoom(): Promise<void> {
       playerId = resumed.sessionId;
       connectRoomSnapshot(resumed);
       status.textContent = "已恢复连接";
-      setEvent("已重新连接，继续当前回合");
+      setEvent("已重新连接，继续对战");
       return;
     } catch {
       // The room may not have registered its reconnect seat yet; retry within the 30 second window.
@@ -372,7 +374,7 @@ function enterLocal(): void {
   hud.hidden = false;
   gameAudio.start();
   startGame();
-  setEvent(`${DIFFICULTY_NAMES[localBotDifficulty]} AI 练习 · 先选择首回合英雄`);
+  setEvent(`${DIFFICULTY_NAMES[localBotDifficulty]} AI 练习 · 先选择英雄`);
 }
 
 function startGame(): void {
@@ -415,7 +417,7 @@ bindResultActions(async again => {
   eventLines = [];
   log.replaceChildren();
   document.querySelector("#kill-feed")!.replaceChildren();
-  for (const id of ["incoming-damage", "combat-status", "hit-confirm", "death-recap"]) {
+  for (const id of ["incoming-damage", "combat-status", "hit-confirm", "death-recap", "team-ultimates", "rescue-hint"]) {
     document.getElementById(id)!.hidden = true;
   }
   (document.querySelector<HTMLDetailsElement>("#death-recap")!).open = false;
@@ -452,12 +454,20 @@ class ArenaScene extends Phaser.Scene {
     const frame = this.game.canvas.parentElement!;
     const availableHeight = Math.round(VIEW_WIDTH * frame.clientHeight / Math.max(1, frame.clientWidth));
     const height = touchLayout() ? Phaser.Math.Clamp(availableHeight, 600, 1200) : VIEW_HEIGHT;
-    if (this.scale.width !== VIEW_WIDTH || this.scale.height !== height) this.scale.setGameSize(VIEW_WIDTH, height);
+    // Match the fitted canvas to physical pixels, bounding the cost on high-DPI displays.
+    const fit = Math.min(frame.clientWidth / VIEW_WIDTH, frame.clientHeight / height);
+    const density = Phaser.Math.Clamp(fit * window.devicePixelRatio, .8, 1.35);
+    const pixelWidth = Math.round(VIEW_WIDTH * density);
+    const pixelHeight = Math.round(height * density);
+    if (this.scale.width !== pixelWidth || this.scale.height !== pixelHeight) {
+      this.scale.setGameSize(pixelWidth, pixelHeight);
+    }
     const layout = ARENAS[MODES[matchMode].map];
     const zoom = Math.max(1.2, height / (layout.height * DECK_SCALE_Y));
-    this.cameras.main.setZoom(zoom, zoom * DECK_SCALE_Y);
+    this.cameras.main.setZoom(zoom * pixelWidth / VIEW_WIDTH, zoom * DECK_SCALE_Y * pixelHeight / height);
   };
   private groundEffects!: Phaser.GameObjects.Graphics;
+  private controlView!: ControlView;
   private effectGraphics!: Phaser.GameObjects.Graphics;
   private feedback!: CombatFeedbackView;
   private tracers!: Tracers;
@@ -511,6 +521,7 @@ class ArenaScene extends Phaser.Scene {
     const layout = ARENAS[MODES[matchMode].map];
     installArenaArt(this, layout);
     this.groundEffects = this.add.graphics().setDepth(-1);
+    this.controlView = new ControlView(this);
     this.effectGraphics = this.add.graphics();
     this.effectGraphics.setDepth(3);
     this.tracers = new Tracers(this);
@@ -638,6 +649,7 @@ class ArenaScene extends Phaser.Scene {
     const own = snapshot.players.find(player => player.id === playerId);
     this.groundEffects.clear();
     this.effectGraphics.clear();
+    this.controlView.draw(this.groundEffects, visualSnapshot, own);
     drawDevices(this.groundEffects, visualSnapshot);
     for (const effect of snapshot.effects ?? []) {
       if (["hook", "bolt", "bomb", "blast", "bullet", "pellet", "slug", "jamDart"].includes(effect.kind)) {
@@ -698,7 +710,7 @@ class ArenaScene extends Phaser.Scene {
     if (own?.alive && snapshot.phase === "round") {
       this.mouseAim.draw(own, visualSnapshot, this.displayedPosition(playerId) ?? own, this.localInput);
     } else this.mouseAim.reset();
-    const follow = own?.alive
+    const follow = own?.alive || own?.downedUntil
       ? own
       : own && snapshot.players.find(player => player.team === own.team && player.alive);
     this.feedback.update(snapshot, playerId, now, this.effectGraphics, this.displayedPosition, follow);
@@ -751,12 +763,14 @@ function renderHud(snapshot: BattleSnapshot): void {
   const score = snapshot.scores;
   const remainMs = snapshot.roundEndsAt - snapshot.serverTime;
   const seconds = Math.max(0, Math.ceil(remainMs / 1000));
-  const scoreMarkup = `<div class="score-team blue-team"><span><small>BLUE TEAM</small><i>${Array.from({ length: 5 }, (_, index) => `<b class="${index < score[0] ? "won" : ""}"></b>`).join("")}</i></span><strong>${score[0]}</strong></div><span class="score-divider">VS</span><div class="score-team red-team"><strong>${score[1]}</strong><span><small>RED TEAM</small><i>${Array.from({ length: 5 }, (_, index) => `<b class="${index < score[1] ? "won" : ""}"></b>`).join("")}</i></span></div>`;
+  scoreCard.classList.toggle("control-score", !!snapshot.control);
+  const scoreMarkup = snapshot.control ? controlScore(snapshot, snapshot.control) : `<div class="score-team blue-team"><span><small>BLUE TEAM</small><i>${Array.from({ length: 5 }, (_, index) => `<b class="${index < score[0] ? "won" : ""}"></b>`).join("")}</i></span><strong>${score[0]}</strong></div><span class="score-divider">VS</span><div class="score-team red-team"><strong>${score[1]}</strong><span><small>RED TEAM</small><i>${Array.from({ length: 5 }, (_, index) => `<b class="${index < score[1] ? "won" : ""}"></b>`).join("")}</i></span></div>`;
   if (scoreCard.innerHTML !== scoreMarkup) scoreCard.innerHTML = scoreMarkup;
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   roundCard.classList.toggle("pregame", snapshot.phase === "lobby");
   const roundMarkup = snapshot.phase === "lobby"
     ? `<span>已匹配</span><strong>${snapshot.players.filter(p => p.connected).length} / ${MODES[snapshot.mode].players}</strong><span class="round-clock">满员后选英雄</span>`
+    : snapshot.control ? controlClock(snapshot, snapshot.control)
     : `<span class="round-kicker">ROUND ${String(snapshot.round).padStart(2, "0")}</span><strong>${clock}</strong><span class="round-clock">进行中</span>`;
   if (roundCard.innerHTML !== roundMarkup) roundCard.innerHTML = roundMarkup;
   const serverAck = own?.lastInputSeq ?? 0;

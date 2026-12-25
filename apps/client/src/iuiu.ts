@@ -69,15 +69,18 @@ export function scoreMatch(snapshot: BattleSnapshot, playerId: string, notice: (
   }
   if (snapshot.phase !== "matchEnd" || submitted || !run) return;
   const own = snapshot.players.find(player => player.id === playerId);
-  if (!own || Math.max(...snapshot.scores) !== MATCH_WINS) return;
+  if (!own || (snapshot.mode === "2v2" && Math.max(...snapshot.scores) !== MATCH_WINS)) return;
   submitted = true;
   const won = snapshot.scores[own.team];
   const lost = snapshot.scores[1 - own.team];
-  const score = won * 200 + (won === MATCH_WINS ? (MATCH_WINS - lost) * 20 : 0);
+  // Keep both modes on the existing 0–1100 point leaderboard scale.
+  const score = snapshot.mode === "5v5" ?
+    won === lost ? 800 : won > lost ? 1000 + Math.round(100 * (won - lost) / won) : Math.round(800 * won / lost)
+    : won * 200 + (won === MATCH_WINS ? (MATCH_WINS - lost) * 20 : 0);
   void Promise.all([platform, run]).then(async ([game, signed]) => {
     if (!signed) throw new Error("No signed run");
     const result = await game.leaderboards.submit("global", score, {
-      runToken: signed.token, metadata: { won, lost, hero: own.hero }
+      runToken: signed.token, metadata: { won, lost, hero: own.hero, mode: snapshot.mode }
     });
     if (!result.accepted) throw new Error("Score rejected");
     notice(`已提交全球榜 · ${score} 分`);

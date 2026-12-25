@@ -27,7 +27,7 @@ function close(): void {
 export function updateRoundOutcome(
   snapshot: BattleSnapshot, playerId: string, receivedAt: number, onFinish: () => void
 ): boolean {
-  if (snapshot.phase !== "roundEnd" && snapshot.phase !== "matchEnd") {
+  if (snapshot.mode === "5v5" || (snapshot.phase !== "roundEnd" && snapshot.phase !== "matchEnd")) {
     if (dialog.open) close();
     return false;
   }

@@ -41,6 +41,10 @@
 .break-side { display: flex; align-items: center; justify-content: center; gap: 28px; color: var(--cyan); }
 .break-side[data-team="1"] { color: var(--red); }
 .break-side strong { font: 700 65px/1 var(--display); }
+.control-mode .break-side strong {
+  color: #e0ebf7; white-space: pre-line; text-align: center;
+  font: 600 clamp(10px, 1.35vw, 16px)/1.55 "Microsoft YaHei", sans-serif;
+}
 .break-side span { display: grid; justify-items: center; gap: 4px; font-size: 19px; font-weight: 700; }
 #round-break[data-team="0"] .break-side[data-team="0"] span::after,
 #round-break[data-team="1"] .break-side[data-team="1"] span::after {

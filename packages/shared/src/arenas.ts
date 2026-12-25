@@ -42,7 +42,6 @@ const station: ArenaLayout = {
   covers: mirrorRects<MapRect>([
     { x: 815, y: 175, width: 130, height: 150, kind: "high" },
     { x: 282, y: 366, width: 250, height: 52, kind: "high" },
-    { x: 495, y: 175, width: 160, height: 38, kind: "low" },
     { x: 618, y: 475, width: 150, height: 40, kind: "low" },
     { x: 214, y: 734, width: 170, height: 42, kind: "low" }
   ], 1760, 990),
@@ -64,7 +63,6 @@ const riftSpawns = [
 ];
 const riftFixtures: Fixture[] = [
   { id: "bay", kind: "cover", x: 675, y: 780 },
-  { id: "bridge", kind: "cover", x: 1095, y: 780 },
   { id: "hub", kind: "cover", x: 1344, y: 450 },
   { id: "north-lift", kind: "gate", x: 688.5, y: 447, phase: 900 },
   { id: "south-lift", kind: "gate", x: 688.5, y: 1113, phase: 1800 }
@@ -88,8 +86,6 @@ const rift: ArenaLayout = {
     { x: 762, y: 315, width: 144, height: 162, kind: "high" },
     { x: 762, y: 1083, width: 144, height: 162, kind: "high" },
     { x: 834, y: 642, width: 102, height: 207, kind: "high" },
-    { x: 540, y: 603, width: 81, height: 36, kind: "low" },
-    { x: 540, y: 948, width: 81, height: 36, kind: "low" },
     { x: 372, y: 426, width: 243, height: 42, kind: "low" },
     { x: 372, y: 1092, width: 243, height: 42, kind: "low" },
     { x: 1059, y: 306, width: 120, height: 36, kind: "low" },

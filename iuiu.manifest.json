@@ -2,9 +2,9 @@
   "$schema": "https://11i.xyz/schemas/iuiu-manifest.v1.json",
   "name": "灰盒战场",
   "shortName": "灰盒战场",
-  "tagline": "在空间站与裂谷枢纽并肩作战，率先拿下五个回合。",
-  "description": "八位英雄，两座战场。用治疗和护甲掩护队友，靠抑疗、破盾与预警炮击破解阵地。2v2 争夺轨道空间站，5v5 在裂谷枢纽争抢大小血包，小心被推下悬崖。支持在线匹配和本地 AI 练习。每回合开战前可选英雄、看技能演示，率先赢下五个回合即获胜。支持手机触控和电脑键鼠。",
-  "controls": "手机仅支持横屏游玩。用左摇杆移动，按住右摇杆开火，拖动瞄准。轻点技能直接释放，拖动预览方向或落点，松手释放，拉回起点取消。电脑用 WASD 移动，鼠标瞄准，左键开火，E 核心技能，Shift 战术技能，Q 终极技能。按住技能键预瞄，松开释放，右键取消。大招每回合从零开始自动充能，命中、治疗和格挡可加速。满能量即可释放，用后重新充能。在线匹配满 4 人或 10 人或确认 AI 补位后进入首回合选人。每次选人有 15 秒，全员准备即可提前开战。昵称可在个人中心修改。",
+  "tagline": "裂谷枢纽 5v5 争夺据点，轨道空间站 2v2 携手拿下五胜。",
+  "description": "八位英雄，两座战场。5v5 单局争夺三个据点，阵亡后随队复活。独占 3 秒拿下据点，双方争夺时暂停得分。利用护盾、救援和大招配合扭转局势。2v2 率先赢得五个回合获胜。支持在线匹配和本地 AI 练习，选人时可查看技能演示。",
+  "controls": "手机横屏，左摇杆移动，按住右摇杆开火，拖动瞄准。轻点技能直接释放，拖动预览方向或落点，松手释放，拉回起点取消。电脑用 WASD 移动，鼠标瞄准，左键开火，E 核心技能，Shift 战术技能，Q 终极技能。按住技能键预瞄，松开释放，右键取消。靠近倒地队友并停火即可救援。大招自动充能，命中、治疗和格挡可加速。5v5 复活保留能量，2v2 不换英雄最多保留 75%。选人限时 15 秒，全员准备即可提前开战。昵称可在个人中心修改。",
   "genre": "arcade",
   "tags": [
     "arcade",
@@ -22,9 +22,9 @@
     "en": {
       "name": "Greybox Arena",
       "shortName": "Greybox Arena",
-      "tagline": "Team up across two sci-fi arenas and race to five round wins.",
-      "description": "A top-down hero shooter with eight heroes, online matchmaking, and solo practice against AI. Play 2v2 on Orbital Station or 5v5 on Rift Junction. Use heals and shields to protect allies, and use anti-healing, shield breakers, and artillery to disrupt the opposing team. Pick a hero before each round. The first team to win five rounds takes the match. Supports mouse and keyboard on desktop and touch controls on mobile. The in-game interface is currently in Simplified Chinese.",
-      "controls": "Move with WASD, aim with the mouse and left-click to fire. Hold E, Shift or Q to aim, release to cast or right-click to cancel. Your ultimate (Q) charges from zero each round. Hits, healing and blocks speed it up. Cast at 100% to start charging again. On mobile, play in landscape. Move with the left stick and aim and fire with the right. Tap to cast or drag to aim. Drag back to cancel. Hero selection lasts 15 seconds and ends early when everyone is ready."
+      "tagline": "Capture zones in 5v5 on Rift Junction or race to five round wins in 2v2 on Orbital Station.",
+      "description": "A top-down shooter with eight heroes, online matchmaking and local AI practice. In 5v5, fight over three zones in one continuous match with team respawns. Hold a zone unopposed for three seconds to capture it. Contested zones stop scoring. Combine ultimates and rescue allies to turn a fight around. In 2v2, win five rounds to take the match. The in-game interface is in Simplified Chinese.",
+      "controls": "Move with WASD, aim with the mouse and left-click to fire. Hold E, Shift or Q to aim, release to cast or right-click to cancel. On mobile, play in landscape. Move with the left stick and aim and fire with the right. Tap to cast or drag to aim. Drag back to cancel. Stop firing near a downed ally to revive them. Hits, healing and blocks speed up ultimate charge. Keep your charge on respawn in 5v5 or carry up to 75% between rounds on the same hero in 2v2. Hero selection lasts 15 seconds and ends early when everyone is ready."
     }
   },
   "assets": {
